@@ -167,15 +167,88 @@
     return out;
   }
 
+  // 手工执行：派发任务、回填结果、异常关联缺陷
+  function manualExecChecks(p) {
+    var out = [], runs = p.manualRuns || [];
+    if (!runs.length) {
+      var cases = p.cases || [];
+      if (!cases.length) out.push(fail('check_manual_exec.py', '还没有手工用例与执行任务，请先到【手工用例】生成用例'));
+      else out.push(fail('check_manual_exec.py', '还没有执行任务，请点「生成执行任务」'));
+      return out;
+    }
+    var done = runs.filter(function (r) { return r.result !== '未执行'; });
+    if (done.length < runs.length) out.push(fail('check_manual_exec.py', '执行率 ' + done.length + '/' + runs.length + '（需100%）'));
+    else out.push(ok('check_manual_exec.py', '执行率 100%（' + runs.length + ' 条）'));
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var rate = Math.round(pass / runs.length * 100);
+    if (rate < 80) out.push(fail('check_manual_exec.py', '通过率 ' + rate + '%（需≥80%）'));
+    else out.push(ok('check_manual_exec.py', '通过率 ' + rate + '%'));
+    var bad = runs.filter(function (r) { return r.result === '失败' || r.result === '阻塞'; });
+    var noDef = bad.filter(function (r) { return !r.defect; });
+    if (noDef.length) out.push(fail('check_manual_exec.py', noDef.length + ' 条异常未关联缺陷'));
+    else if (bad.length) out.push(ok('check_manual_exec.py', bad.length + ' 条异常均已关联缺陷'));
+    return out;
+  }
+
+  // 自动化执行：回放任务、通过与断言、失败关联缺陷
+  function autoExecChecks(p) {
+    var out = [], runs = p.autoRuns || [];
+    if (!runs.length) {
+      var autos = (p.cases || []).filter(function (c) { return c.automatable; });
+      if (!autos.length) out.push(fail('check_autoexec.py', '没有可自动化用例，请先到【自动化用例】标记'));
+      else out.push(fail('check_autoexec.py', '还没有回放任务，请点「生成执行任务」'));
+      return out;
+    }
+    var done = runs.filter(function (r) { return r.result !== '未执行'; });
+    if (done.length < runs.length) out.push(fail('check_autoexec.py', '回放执行率 ' + done.length + '/' + runs.length + '（需100%）'));
+    else out.push(ok('check_autoexec.py', '回放执行率 100%（' + runs.length + ' 条）'));
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var rate = Math.round(pass / runs.length * 100);
+    if (rate < 80) out.push(fail('check_autoexec.py', '回放通过率 ' + rate + '%（需≥80%）'));
+    else out.push(ok('check_autoexec.py', '回放通过率 ' + rate + '%'));
+    var noAssert = runs.filter(function (r) { return !r.assertion; });
+    if (noAssert.length) out.push(fail('check_autoexec.py', noAssert.length + ' 条缺断言结果'));
+    else out.push(ok('check_autoexec.py', '全部记录断言结果'));
+    var bad = runs.filter(function (r) { return r.result === '失败' || r.result === '阻塞'; });
+    var noDef = bad.filter(function (r) { return !r.defect; });
+    if (noDef.length) out.push(fail('check_autoexec.py', noDef.length + ' 条失败未关联缺陷'));
+    else if (bad.length) out.push(ok('check_autoexec.py', bad.length + ' 条失败均已关联缺陷'));
+    return out;
+  }
+
+  // 回归验证：已关闭缺陷须有回归、回归须完成且无失败
+  function regressionChecks(p) {
+    var out = [], regs = p.regressions || [], defects = p.defects || [];
+    var closed = defects.filter(function (d) { return d.status === '关闭'; });
+    if (!regs.length) {
+      if (!closed.length) out.push(fail('check_regression.py', '还没有已关闭缺陷可回归，请先到【缺陷管理】修复并关闭缺陷'));
+      else out.push(fail('check_regression.py', '还没有回归任务，请点「生成回归任务」'));
+      return out;
+    }
+    var covered = closed.filter(function (d) { return regs.some(function (r) { return r.defect === d.code; }); });
+    if (closed.length && covered.length < closed.length) out.push(fail('check_regression.py', '已关闭缺陷回归覆盖 ' + covered.length + '/' + closed.length));
+    else out.push(ok('check_regression.py', '已关闭缺陷回归覆盖 ' + covered.length + '/' + closed.length));
+    var done = regs.filter(function (r) { return r.result !== '未执行'; });
+    if (done.length < regs.length) out.push(fail('check_regression.py', '回归完成率 ' + done.length + '/' + regs.length + '（需100%）'));
+    else out.push(ok('check_regression.py', '回归完成率 100%（' + regs.length + ' 条）'));
+    var failed = regs.filter(function (r) { return r.result === '失败'; });
+    if (failed.length) out.push(fail('check_regression.py', failed.length + ' 条回归失败，需重开缺陷'));
+    else out.push(ok('check_regression.py', '无失败回归'));
+    return out;
+  }
+
   function checksForModule(id, p) {
     switch (id) {
       case 'requirement': return reqChecks(p);
       case 'manual': return manualChecks(p);
+      case 'manualexec': return manualExecChecks(p);
       case 'automation': return automationChecks(p);
+      case 'autoexec': return autoExecChecks(p);
       case 'api': return apiChecks(p);
       case 'defect': return defectChecks(p);
       case 'loganalysis': return logChecks(p);
       case 'buglocate': return diagnoseChecks(p);
+      case 'regression': return regressionChecks(p);
       case 'release': return releaseGate(p).checks;
       default: return [];
     }
@@ -199,6 +272,19 @@
     if ((p.diagnoses || []).length) {
       var dc = diagnoseChecks(p), dp = dc.every(function (c) { return c.code === 0; });
       checks.push(dp ? ok('module:Bug定位', '已通过') : fail('module:Bug定位', summarize(dc)));
+    }
+    // 执行与回归模块：有数据才纳入发版判定
+    if ((p.manualRuns || []).length) {
+      var mc = manualExecChecks(p), mp = mc.every(function (c) { return c.code === 0; });
+      checks.push(mp ? ok('module:手工执行', '已通过') : fail('module:手工执行', summarize(mc)));
+    }
+    if ((p.autoRuns || []).length) {
+      var ac = autoExecChecks(p), ap = ac.every(function (c) { return c.code === 0; });
+      checks.push(ap ? ok('module:自动化执行', '已通过') : fail('module:自动化执行', summarize(ac)));
+    }
+    if ((p.regressions || []).length) {
+      var rc = regressionChecks(p), rp = rc.every(function (c) { return c.code === 0; });
+      checks.push(rp ? ok('module:回归验证', '已通过') : fail('module:回归验证', summarize(rc)));
     }
     executionChecks(p).forEach(function (c) { checks.push(c); });
     var pass = checks.every(function (c) { return c.code === 0; });
@@ -337,12 +423,84 @@
     };
   }
 
+  // 手工执行评分卡：执行覆盖40 + 通过率30 + 缺陷关联20 + 记录完整10
+  function manualExecScore(p) {
+    var runs = p.manualRuns || [], cases = p.cases || [];
+    var coverage = cases.length ? Math.min(40, Math.round(runs.length / cases.length * 40)) : 0;
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var passScore = runs.length ? Math.round(pass / runs.length * 30) : 0;
+    var bad = runs.filter(function (r) { return r.result === '失败' || r.result === '阻塞'; });
+    var linked = bad.filter(function (r) { return r.defect; }).length;
+    var linkScore = bad.length ? Math.round(linked / bad.length * 20) : 20;
+    var recorded = runs.filter(function (r) { return r.result !== '未执行'; }).length;
+    var recScore = runs.length ? Math.round(recorded / runs.length * 10) : 0;
+    var total = coverage + passScore + linkScore + recScore;
+    return {
+      total: total, grade: grade(total), rule: gradeRule(total),
+      dims: [
+        { name: '执行覆盖', score: coverage, max: 40, detail: runs.length + '/' + cases.length + ' 条用例已派发' },
+        { name: '通过率', score: passScore, max: 30, detail: pass + '/' + runs.length + ' 条通过' },
+        { name: '缺陷关联', score: linkScore, max: 20, detail: linked + '/' + bad.length + ' 条异常关联缺陷' },
+        { name: '记录完整', score: recScore, max: 10, detail: recorded + '/' + runs.length + ' 条已回填' }
+      ]
+    };
+  }
+
+  // 自动化执行评分卡：执行覆盖35 + 通过率30 + 断言结果20 + 失败关联15
+  function autoExecScore(p) {
+    var runs = p.autoRuns || [], autos = (p.cases || []).filter(function (c) { return c.automatable; });
+    var coverage = autos.length ? Math.min(35, Math.round(runs.length / autos.length * 35)) : 0;
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var passScore = runs.length ? Math.round(pass / runs.length * 30) : 0;
+    var asserted = runs.filter(function (r) { return r.assertion; }).length;
+    var assertScore = runs.length ? Math.round(asserted / runs.length * 20) : 0;
+    var bad = runs.filter(function (r) { return r.result === '失败' || r.result === '阻塞'; });
+    var linked = bad.filter(function (r) { return r.defect; }).length;
+    var linkScore = bad.length ? Math.round(linked / bad.length * 15) : 15;
+    var total = coverage + passScore + assertScore + linkScore;
+    return {
+      total: total, grade: grade(total), rule: gradeRule(total),
+      dims: [
+        { name: '执行覆盖', score: coverage, max: 35, detail: runs.length + '/' + autos.length + ' 条可自动化用例已派发' },
+        { name: '通过率', score: passScore, max: 30, detail: pass + '/' + runs.length + ' 条回放通过' },
+        { name: '断言结果', score: assertScore, max: 20, detail: asserted + '/' + runs.length + ' 条记录断言' },
+        { name: '失败关联', score: linkScore, max: 15, detail: linked + '/' + bad.length + ' 条失败关联缺陷' }
+      ]
+    };
+  }
+
+  // 回归验证评分卡：缺陷覆盖35 + 回归通过30 + 完成率20 + 范围明确15
+  function regressionScore(p) {
+    var regs = p.regressions || [], closed = (p.defects || []).filter(function (d) { return d.status === '关闭'; });
+    var covered = closed.filter(function (d) { return regs.some(function (r) { return r.defect === d.code; }); }).length;
+    var coverage = closed.length ? Math.round(covered / closed.length * 35) : (regs.length ? 35 : 0);
+    var pass = regs.filter(function (r) { return r.result === '通过'; }).length;
+    var passScore = regs.length ? Math.round(pass / regs.length * 30) : 0;
+    var done = regs.filter(function (r) { return r.result !== '未执行'; }).length;
+    var doneScore = regs.length ? Math.round(done / regs.length * 20) : 0;
+    var scoped = regs.filter(function (r) { return r.scope && r.scope.trim(); }).length;
+    var scopeScore = regs.length ? Math.round(scoped / regs.length * 15) : 0;
+    var total = coverage + passScore + doneScore + scopeScore;
+    return {
+      total: total, grade: grade(total), rule: gradeRule(total),
+      dims: [
+        { name: '缺陷覆盖', score: coverage, max: 35, detail: covered + '/' + closed.length + ' 条已关闭缺陷已回归' },
+        { name: '回归通过', score: passScore, max: 30, detail: pass + '/' + regs.length + ' 条通过' },
+        { name: '完成率', score: doneScore, max: 20, detail: done + '/' + regs.length + ' 条已执行' },
+        { name: '范围明确', score: scopeScore, max: 15, detail: scoped + '/' + regs.length + ' 条标注范围' }
+      ]
+    };
+  }
+
   function scoreFor(moduleId, p) {
     if (moduleId === 'manual') return manualScore(p);
+    if (moduleId === 'manualexec') return manualExecScore(p);
     if (moduleId === 'automation') return automationScore(p);
+    if (moduleId === 'autoexec') return autoExecScore(p);
     if (moduleId === 'api') return apiScore(p);
     if (moduleId === 'loganalysis') return logScore(p);
     if (moduleId === 'buglocate') return diagnoseScore(p);
+    if (moduleId === 'regression') return regressionScore(p);
     return null;
   }
 
@@ -360,6 +518,7 @@
     checksForModule: checksForModule, releaseGate: releaseGate,
     manualScore: manualScore, automationScore: automationScore, apiScore: apiScore,
     logScore: logScore, diagnoseScore: diagnoseScore,
+    manualExecScore: manualExecScore, autoExecScore: autoExecScore, regressionScore: regressionScore,
     scoreFor: scoreFor, grade: grade, summarize: summarize, summarizeDim: summarizeDim
   };
 })(window);

@@ -24,11 +24,25 @@
         { key: 'gate', label: '检查门禁', kind: 'gate', tip: '需求覆盖 / 安全覆盖 / 评审完成' },
         { key: 'score', label: '查看评分卡', kind: 'normal', tip: '45/30/15/10 四维评分与 A/B/C/D 评级' }
       ] },
+    { id: 'manualexec', name: '手工执行', icon: '✅', color: '#10b981', desc: '派发手工用例执行任务、回填结果与缺陷关联', gates: 'check_manual_exec.py', score: 'manualexec',
+      actions: [
+        { key: 'generate', label: '生成执行任务', kind: 'primary', tip: '按手工用例派生执行记录（已有则不重复）' },
+        { key: 'passall', label: '全部标记通过', kind: 'normal', tip: '把所有未执行任务批量标为通过（演示用）' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '执行率 100% / 通过率 ≥80% / 异常关联缺陷' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '执行覆盖/通过率/缺陷关联/记录完整四维评分' }
+      ] },
     { id: 'automation', name: '自动化用例', icon: '🤖', color: '#8b5cf6', desc: '标记可自动化用例、录制回放并评分', gates: 'run_cases.py / apply_results.py', score: 'automation',
       actions: [
         { key: 'record', label: '全部标记录制', kind: 'primary', tip: '把可自动化用例标记为已录制（真实回放用 web-automation skill）' },
         { key: 'gate', label: '检查门禁', kind: 'gate', tip: '可自动化用例是否全部录制' },
         { key: 'score', label: '查看评分卡', kind: 'normal', tip: '覆盖/录制/回放/断言四维评分' }
+      ] },
+    { id: 'autoexec', name: '自动化执行', icon: '⚡', color: '#f59e0b', desc: '回放自动化用例、记录执行结果与断言，追踪稳定性', gates: 'check_autoexec.py', score: 'autoexec',
+      actions: [
+        { key: 'generate', label: '生成执行任务', kind: 'primary', tip: '按可自动化且已录制的用例派生回放任务' },
+        { key: 'passall', label: '全部标记通过', kind: 'normal', tip: '把所有回放任务批量标为通过（演示用）' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '回放执行率 100% / 通过率 ≥80% / 失败关联缺陷' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '执行覆盖/通过率/断言/稳定性四维评分' }
       ] },
     { id: 'api', name: '接口测试', icon: '🔌', color: '#14b8a6', desc: '登记接口清单、派生接口用例、执行与评分', gates: 'check_api.py', score: 'api',
       actions: [
@@ -56,7 +70,14 @@
         { key: 'gate', label: '检查门禁', kind: 'gate', tip: '每条定位都有根因与解决方案' },
         { key: 'score', label: '查看评分卡', kind: 'normal', tip: '现象/根因/方案/验证四维评分' }
       ] },
-    { id: 'release', name: '发版门禁', icon: '🚦', color: '#f59e0b', desc: '汇总七个模块门禁与执行率/通过率，判断能否发版', gates: 'check_execution.py + check_defects.py + ...', score: null,
+    { id: 'regression', name: '回归验证', icon: '🔁', color: '#6366f1', desc: '缺陷修复后回归验证，按范围复测并确认闭环', gates: 'check_regression.py', score: 'regression',
+      actions: [
+        { key: 'generate', label: '生成回归任务', kind: 'primary', tip: '按已关闭缺陷派生回归验证任务' },
+        { key: 'passall', label: '全部标记通过', kind: 'normal', tip: '把所有回归任务批量标为通过（演示用）' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '回归完成率 100% / 无失败回归' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '回归覆盖/通过率/缺陷闭环/范围四维评分' }
+      ] },
+    { id: 'release', name: '发版门禁', icon: '🚦', color: '#f59e0b', desc: '汇总各模块门禁与执行率/通过率，判断能否发版', gates: 'check_execution.py + check_defects.py + ...', score: null,
       actions: [
         { key: 'release', label: '发版检查', kind: 'primary', tip: '汇总各模块门禁、执行率、通过率、P0' },
         { key: 'status', label: '平台总览', kind: 'normal', tip: '查看六模块状态与各产物数量' }
@@ -101,6 +122,9 @@
   // Bug定位
   var DIAGNOSE_STATUS = ['待定位', '定位中', '已定位', '已验证'];
   var DIAGNOSE_CAUSES = ['代码逻辑', '数据异常', '环境配置', '第三方依赖', '并发时序', '需求理解偏差', '其他'];
+  // 执行 / 回归
+  var EXEC_RESULT = ['未执行', '通过', '失败', '阻塞'];
+  var REGRESSION_SCOPE = ['冒烟回归', '全量回归', '定向回归', '缺陷复测'];
 
   function uid(prefix) { return (prefix || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function now() {
@@ -119,7 +143,7 @@
 
   function emptyState() {
     return {
-      version: 5, users: [], projects: [], accounts: [], currentAccountId: null,
+      version: 6, users: [], projects: [], accounts: [], currentAccountId: null,
       currentProjectId: null, currentModuleId: 'requirement', view: 'dashboard', activity: []
     };
   }
@@ -132,7 +156,7 @@
   }
 
   function normalize(s) {
-    s.version = 5;
+    s.version = 6;
     if (!Array.isArray(s.accounts)) s.accounts = [];
     if (!s.accounts.length && !Array.isArray(s.users)) seedAccount(s);
     if (!s.accounts.length && Array.isArray(s.users) && s.users.length) {
@@ -159,6 +183,9 @@
       if (!Array.isArray(p.defects)) p.defects = [];
       if (!Array.isArray(p.logs)) p.logs = [];
       if (!Array.isArray(p.diagnoses)) p.diagnoses = [];
+      if (!Array.isArray(p.manualRuns)) p.manualRuns = [];
+      if (!Array.isArray(p.autoRuns)) p.autoRuns = [];
+      if (!Array.isArray(p.regressions)) p.regressions = [];
       if (p.artifacts.logText === undefined) p.artifacts.logText = '';
       if (!Array.isArray(p.members)) p.members = s.accounts.map(function (a) { return a.id; });
       p.modules = p.modules || {};
@@ -248,6 +275,7 @@
       members: state.accounts.map(function (a) { return a.id; }),
       modules: mods, releaseReady: false,
       requirements: [], cases: [], apiCases: [], defects: [], logs: [], diagnoses: [],
+      manualRuns: [], autoRuns: [], regressions: [],
       artifacts: { parseText: '', modules: '', p0Questions: '', securityCats: [], apiList: '', logText: '' },
       sources: [], currentSourceId: null, ops: [], blockers: []
     };
@@ -393,10 +421,34 @@
     }, data);
     p.diagnoses.push(d); save(); return d;
   }
+  function addManualRun(data) {
+    var p = currentProject(); if (!p) return null;
+    var r = Object.assign({
+      id: uid('mrun'), code: 'MR_' + p.abbrev + '_' + p3(p.manualRuns.length + 1),
+      caseCode: '', caseTitle: '', result: '未执行', executor: '', build: '', defect: '', note: '', time: ''
+    }, data);
+    p.manualRuns.push(r); save(); return r;
+  }
+  function addAutoRun(data) {
+    var p = currentProject(); if (!p) return null;
+    var r = Object.assign({
+      id: uid('arun'), code: 'AR_' + p.abbrev + '_' + p3(p.autoRuns.length + 1),
+      caseCode: '', caseTitle: '', result: '未执行', duration: '', defect: '', log: '', env: '', time: ''
+    }, data);
+    p.autoRuns.push(r); save(); return r;
+  }
+  function addRegression(data) {
+    var p = currentProject(); if (!p) return null;
+    var r = Object.assign({
+      id: uid('reg'), code: 'REG_' + p.abbrev + '_' + p3(p.regressions.length + 1),
+      defect: '', title: '', scope: '缺陷复测', result: '未执行', build: '', executor: '', note: '', time: ''
+    }, data);
+    p.regressions.push(r); save(); return r;
+  }
 
   // ---- 导入导出 ----
   function exportBundle() {
-    return JSON.stringify({ app: 'test-intelligence-platform', version: 5, exportedAt: now(), state: state }, null, 2);
+    return JSON.stringify({ app: 'test-intelligence-platform', version: 6, exportedAt: now(), state: state }, null, 2);
   }
   function importBundle(json) {
     var obj = JSON.parse(json);
@@ -420,6 +472,7 @@
     MANUAL_DIMENSIONS: MANUAL_DIMENSIONS, FLOW_TYPES: FLOW_TYPES, TEST_METHODS: TEST_METHODS,
     LOG_LEVELS: LOG_LEVELS, LOG_CATEGORIES: LOG_CATEGORIES,
     DIAGNOSE_STATUS: DIAGNOSE_STATUS, DIAGNOSE_CAUSES: DIAGNOSE_CAUSES,
+    EXEC_RESULT: EXEC_RESULT, REGRESSION_SCOPE: REGRESSION_SCOPE,
     get state() { return state; },
     save: save, log: log, now: now, uid: uid, hash: hash,
     register: register, login: login, logout: logout, currentUser: currentUser, roleOf: roleOf, userName: userName,
@@ -431,6 +484,7 @@
     recordGate: recordGate, setModuleOwner: setModuleOwner, addBlocker: addBlocker, resolveBlocker: resolveBlocker,
     addReq: addReq, addCase: addCase, addApiCase: addApiCase, addDefect: addDefect,
     addLog: addLog, addDiagnose: addDiagnose,
+    addManualRun: addManualRun, addAutoRun: addAutoRun, addRegression: addRegression,
     exportBundle: exportBundle, importBundle: importBundle, resetAll: resetAll
   };
 })(window);

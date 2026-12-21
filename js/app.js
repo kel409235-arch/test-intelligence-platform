@@ -98,7 +98,10 @@
       { icon: '🔌', color: '#ccfbf1', n: p ? p.apiCases.length : 0, l: '接口用例' },
       { icon: '🐞', color: '#ffe4e6', n: p ? p.defects.length : 0, l: '缺陷' },
       { icon: '📊', color: '#e0f2fe', n: p ? p.logs.length : 0, l: '日志条目' },
-      { icon: '🎯', color: '#ffe4e6', n: p ? p.diagnoses.length : 0, l: '定位记录' }
+      { icon: '🎯', color: '#ffe4e6', n: p ? p.diagnoses.length : 0, l: '定位记录' },
+      { icon: '✅', color: '#dcfce7', n: p ? (p.manualRuns || []).length : 0, l: '手工执行' },
+      { icon: '⚡', color: '#fef3c7', n: p ? (p.autoRuns || []).length : 0, l: '自动化执行' },
+      { icon: '🔁', color: '#e0e7ff', n: p ? (p.regressions || []).length : 0, l: '回归验证' }
     ];
     $('dashStats').innerHTML = stats.map(function (s) {
       return '<div class="stat-card"><div class="stat-ico" style="background:' + s.color + '">' + s.icon + '</div><div><div class="stat-num">' + s.n + '</div><div class="stat-lbl">' + s.l + '</div></div></div>';
@@ -435,11 +438,14 @@
     var p = S.currentProject(), m = S.currentModule(), box = $('dataArea');
     if (m.id === 'requirement') renderRequirement(box, p);
     else if (m.id === 'manual') renderManual(box, p);
+    else if (m.id === 'manualexec') renderManualExec(box, p);
     else if (m.id === 'automation') renderAutomation(box, p);
+    else if (m.id === 'autoexec') renderAutoExec(box, p);
     else if (m.id === 'api') renderApi(box, p);
     else if (m.id === 'defect') renderDefect(box, p);
     else if (m.id === 'loganalysis') renderLog(box, p);
     else if (m.id === 'buglocate') renderDiagnose(box, p);
+    else if (m.id === 'regression') renderRegression(box, p);
     else if (m.id === 'release') renderRelease(box, p);
   }
 
@@ -496,6 +502,47 @@
     ], function (d) { d.automatable = d.automatable === '是'; if (c) Object.assign(c, d); else S.addCase(d); refreshAll(); toast(c ? '已保存' : '已新增用例'); });
   }
 
+  function renderManualExec(box, p) {
+    var runs = p.manualRuns || [];
+    var done = runs.filter(function (r) { return r.result !== '未执行'; }).length;
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var html = '<div class="data-head"><h3>手工执行任务 (' + runs.length + ')</h3><button class="mini-btn" id="addMRun">＋ 新增</button></div>';
+    html += '<div class="log-summary"><span class="pill active">已派发 ' + runs.length + '</span>' +
+      '<span class="pill passed">已回填 ' + done + '</span><span class="pill p2">通过 ' + pass + '</span></div>';
+    if (!runs.length) html += '<div class="empty"><span class="big">✅</span>点「生成执行任务」按手工用例派发，或手工新增</div>';
+    runs.forEach(function (r) {
+      var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : r.result === '阻塞' ? 'p1' : 'pending';
+      html += '<div class="item"><div class="code">' + esc(r.code) + ' · ' + esc(r.caseCode || '-') + '</div><div class="title">' + esc(r.caseTitle || '（未关联用例）') + '</div>' +
+        '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        (r.build ? '<span>版本 ' + esc(r.build) + '</span>' : '') +
+        (r.defect ? '<span class="pill active">' + esc(r.defect) + '</span>' : '') +
+        (r.time ? '<span>' + esc(r.time) + '</span>' : '') +
+        '<span style="flex:1"></span><button class="mini-btn" data-editmrun="' + r.id + '">回填结果</button>' +
+        '<button class="mini-btn danger" data-delmrun="' + r.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('addMRun').onclick = function () { editManualRun(null); };
+    box.querySelectorAll('[data-editmrun]').forEach(function (b) { b.onclick = function () { editManualRun(b.dataset.editmrun); }; });
+    box.querySelectorAll('[data-delmrun]').forEach(function (b) { b.onclick = function () { p.manualRuns = p.manualRuns.filter(function (x) { return x.id !== b.dataset.delmrun; }); S.save(); refreshAll(); }; });
+  }
+  function editManualRun(id) {
+    var p = S.currentProject(), r = id ? p.manualRuns.find(function (x) { return x.id === id; }) : null;
+    var caseOpts = [''].concat(p.cases.map(function (c) { return c.code; }));
+    modal(r ? '回填执行结果 ' + r.code : '新增执行任务', [
+      { k: 'caseCode', l: '关联用例编号', v: r ? r.caseCode : '', opts: caseOpts },
+      { k: 'caseTitle', l: '用例标题', v: r ? r.caseTitle : '' },
+      { k: 'result', l: '执行结果', v: r ? r.result : '未执行', opts: S.EXEC_RESULT },
+      { k: 'build', l: '版本/构建号', v: r ? r.build : '' },
+      { k: 'executor', l: '执行人', v: r ? r.executor : '' },
+      { k: 'defect', l: '关联缺陷编号', v: r ? r.defect : '' },
+      { k: 'note', l: '备注', v: r ? r.note : '', ta: true }
+    ], function (d) {
+      if (r) { d.time = S.now(); Object.assign(r, d); }
+      else { d.time = S.now(); S.addManualRun(d); }
+      refreshAll(); toast(r ? '已保存' : '已新增');
+    });
+  }
+
   function renderAutomation(box, p) {
     var autos = p.cases.filter(function (c) { return c.automatable; });
     var html = '<div class="data-head"><h3>可自动化用例 (' + autos.length + ')</h3><button class="mini-btn" id="goManual">去手工用例标记</button></div>';
@@ -515,6 +562,48 @@
       var c = p.cases.find(function (x) { return x.id === b.dataset.autoexec; });
       modal('设置执行状态 · ' + c.code, [{ k: 'execution', l: '执行状态', v: c.execution, opts: ['未执行', '通过', '失败', '阻塞'] }], function (d) { c.execution = d.execution; S.save(); refreshAll(); });
     }; });
+  }
+
+  function renderAutoExec(box, p) {
+    var runs = p.autoRuns || [];
+    var done = runs.filter(function (r) { return r.result !== '未执行'; }).length;
+    var pass = runs.filter(function (r) { return r.result === '通过'; }).length;
+    var html = '<div class="data-head"><h3>自动化回放任务 (' + runs.length + ')</h3><button class="mini-btn" id="addARun">＋ 新增</button></div>';
+    html += '<div class="log-summary"><span class="pill active">已派发 ' + runs.length + '</span>' +
+      '<span class="pill passed">已回放 ' + done + '</span><span class="pill p2">通过 ' + pass + '</span></div>';
+    if (!runs.length) html += '<div class="empty"><span class="big">⚡</span>点「生成执行任务」按已录制用例派发，或手工新增</div>';
+    runs.forEach(function (r) {
+      var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : r.result === '阻塞' ? 'p1' : 'pending';
+      html += '<div class="item"><div class="code">' + esc(r.code) + ' · ' + esc(r.caseCode || '-') + '</div><div class="title">' + esc(r.caseTitle || '（未关联用例）') + '</div>' +
+        '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        (r.assertion ? '<span class="pill p2">有断言</span>' : '<span class="pill pending">无断言</span>') +
+        (r.duration ? '<span>' + esc(r.duration) + '</span>' : '') +
+        (r.defect ? '<span class="pill active">' + esc(r.defect) + '</span>' : '') +
+        '<span style="flex:1"></span><button class="mini-btn" data-editarun="' + r.id + '">回填结果</button>' +
+        '<button class="mini-btn danger" data-delarun="' + r.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('addARun').onclick = function () { editAutoRun(null); };
+    box.querySelectorAll('[data-editarun]').forEach(function (b) { b.onclick = function () { editAutoRun(b.dataset.editarun); }; });
+    box.querySelectorAll('[data-delarun]').forEach(function (b) { b.onclick = function () { p.autoRuns = p.autoRuns.filter(function (x) { return x.id !== b.dataset.delarun; }); S.save(); refreshAll(); }; });
+  }
+  function editAutoRun(id) {
+    var p = S.currentProject(), r = id ? p.autoRuns.find(function (x) { return x.id === id; }) : null;
+    var caseOpts = [''].concat(p.cases.filter(function (c) { return c.automatable; }).map(function (c) { return c.code; }));
+    modal(r ? '回填回放结果 ' + r.code : '新增回放任务', [
+      { k: 'caseCode', l: '关联用例编号', v: r ? r.caseCode : '', opts: caseOpts },
+      { k: 'caseTitle', l: '用例标题', v: r ? r.caseTitle : '' },
+      { k: 'result', l: '回放结果', v: r ? r.result : '未执行', opts: S.EXEC_RESULT },
+      { k: 'assertion', l: '断言结果', v: r ? r.assertion : '', ta: true },
+      { k: 'duration', l: '耗时(ms)', v: r ? r.duration : '' },
+      { k: 'env', l: '运行环境', v: r ? r.env : (p.testType || 'web') },
+      { k: 'defect', l: '关联缺陷编号', v: r ? r.defect : '' },
+      { k: 'log', l: '执行日志', v: r ? r.log : '', ta: true }
+    ], function (d) {
+      if (r) { d.time = S.now(); Object.assign(r, d); }
+      else { d.time = S.now(); S.addAutoRun(d); }
+      refreshAll(); toast(r ? '已保存' : '已新增');
+    });
   }
 
   function renderApi(box, p) {
@@ -646,6 +735,48 @@
       { k: 'status', l: '状态', v: d ? d.status : '待定位', opts: S.DIAGNOSE_STATUS },
       { k: 'defect', l: '关联缺陷编号', v: d ? d.defect : '' }
     ], function (data) { if (d) Object.assign(d, data); else S.addDiagnose(data); refreshAll(); toast(d ? '已保存' : '已新增'); });
+  }
+
+  function renderRegression(box, p) {
+    var regs = p.regressions || [];
+    var done = regs.filter(function (r) { return r.result !== '未执行'; }).length;
+    var pass = regs.filter(function (r) { return r.result === '通过'; }).length;
+    var html = '<div class="data-head"><h3>回归验证任务 (' + regs.length + ')</h3><button class="mini-btn" id="addReg">＋ 新增</button></div>';
+    html += '<div class="log-summary"><span class="pill active">已派发 ' + regs.length + '</span>' +
+      '<span class="pill passed">已执行 ' + done + '</span><span class="pill p2">通过 ' + pass + '</span></div>';
+    if (!regs.length) html += '<div class="empty"><span class="big">🔁</span>点「生成回归任务」按已关闭缺陷派发，或手工新增</div>';
+    regs.forEach(function (r) {
+      var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : 'pending';
+      html += '<div class="item"><div class="code">' + esc(r.code) + (r.defect ? ' · ' + esc(r.defect) : '') + '</div><div class="title">' + esc(r.title || '（未命名回归）') + '</div>' +
+        '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        '<span class="pill p2">' + esc(r.scope || '缺陷复测') + '</span>' +
+        (r.build ? '<span>版本 ' + esc(r.build) + '</span>' : '') +
+        (r.executor ? '<span>' + esc(r.executor) + '</span>' : '') +
+        (r.time ? '<span>' + esc(r.time) + '</span>' : '') +
+        '<span style="flex:1"></span><button class="mini-btn" data-editreg="' + r.id + '">回填结果</button>' +
+        '<button class="mini-btn danger" data-delreg="' + r.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('addReg').onclick = function () { editRegression(null); };
+    box.querySelectorAll('[data-editreg]').forEach(function (b) { b.onclick = function () { editRegression(b.dataset.editreg); }; });
+    box.querySelectorAll('[data-delreg]').forEach(function (b) { b.onclick = function () { p.regressions = p.regressions.filter(function (x) { return x.id !== b.dataset.delreg; }); S.save(); refreshAll(); }; });
+  }
+  function editRegression(id) {
+    var p = S.currentProject(), r = id ? p.regressions.find(function (x) { return x.id === id; }) : null;
+    var defectOpts = [''].concat(p.defects.map(function (d) { return d.code; }));
+    modal(r ? '回填回归结果 ' + r.code : '新增回归验证', [
+      { k: 'defect', l: '关联缺陷', v: r ? r.defect : '', opts: defectOpts },
+      { k: 'title', l: '回归标题', v: r ? r.title : '' },
+      { k: 'result', l: '回归结果', v: r ? r.result : '未执行', opts: ['未执行', '通过', '失败'] },
+      { k: 'scope', l: '回归范围', v: r ? r.scope : '缺陷复测', opts: S.REGRESSION_SCOPE },
+      { k: 'build', l: '版本/构建号', v: r ? r.build : '' },
+      { k: 'executor', l: '验证人', v: r ? r.executor : '' },
+      { k: 'note', l: '备注', v: r ? r.note : '', ta: true }
+    ], function (d) {
+      if (r) { d.time = S.now(); Object.assign(r, d); }
+      else { d.time = S.now(); S.addRegression(d); }
+      refreshAll(); toast(r ? '已保存' : '已新增');
+    });
   }
 
   function renderRelease(box, p) {

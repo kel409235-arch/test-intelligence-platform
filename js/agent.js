@@ -232,6 +232,87 @@
     return r;
   }
 
+  // ---------------- 手工执行 ----------------
+  function genManualRuns(p) {
+    if (!p.cases.length) return { ok: false, kind: 'error', text: '还没有手工用例。请先到【手工用例】生成用例。' };
+    var added = 0;
+    p.cases.forEach(function (c) {
+      if (p.manualRuns.some(function (r) { return r.caseCode === c.code; })) return;
+      S.addManualRun({ caseCode: c.code, caseTitle: c.title, build: '' });
+      added++;
+    });
+    S.save();
+    var r = gateText('manualexec', '手工执行');
+    r.text = '按手工用例派生 ' + added + ' 条执行任务（累计 ' + p.manualRuns.length + ' 条）。\n请在数据区逐条回填执行结果，或点「全部标记通过」。\n\n' + r.text;
+    return r;
+  }
+
+  function passAllManualRuns(p) {
+    if (!p.manualRuns.length) return { ok: false, kind: 'error', text: '还没有执行任务，请先点「生成执行任务」。' };
+    var n = 0;
+    p.manualRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    S.save();
+    var r = gateText('manualexec', '手工执行');
+    r.text = '已将 ' + n + ' 条未执行任务标记为通过。\n\n' + r.text;
+    return r;
+  }
+
+  // ---------------- 自动化执行 ----------------
+  function genAutoRuns(p) {
+    var autos = p.cases.filter(function (c) { return c.automatable && c.recorded; });
+    if (!autos.length) {
+      var marked = p.cases.filter(function (c) { return c.automatable; });
+      if (!marked.length) return { ok: false, kind: 'error', text: '没有可自动化用例。请先到【自动化用例】把用例标记为「可自动化」。' };
+      return { ok: false, kind: 'error', text: '可自动化用例尚未录制。请先到【自动化用例】点「全部标记录制」。' };
+    }
+    var added = 0;
+    autos.forEach(function (c) {
+      if (p.autoRuns.some(function (r) { return r.caseCode === c.code; })) return;
+      S.addAutoRun({ caseCode: c.code, caseTitle: c.title, assertion: c.expected || '', env: p.testType || 'web' });
+      added++;
+    });
+    S.save();
+    var r = gateText('autoexec', '自动化执行');
+    r.text = '按已录制的可自动化用例派生 ' + added + ' 条回放任务（累计 ' + p.autoRuns.length + ' 条）。\n请在数据区回填回放结果与断言；真实回放请配合本地 Playwright。\n\n' + r.text;
+    return r;
+  }
+
+  function passAllAutoRuns(p) {
+    if (!p.autoRuns.length) return { ok: false, kind: 'error', text: '还没有回放任务，请先点「生成执行任务」。' };
+    var n = 0;
+    p.autoRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    S.save();
+    var r = gateText('autoexec', '自动化执行');
+    r.text = '已将 ' + n + ' 条回放任务标记为通过。\n\n' + r.text;
+    return r;
+  }
+
+  // ---------------- 回归验证 ----------------
+  function genRegressions(p) {
+    var closed = p.defects.filter(function (d) { return d.status === '关闭'; });
+    if (!closed.length) return { ok: false, kind: 'error', text: '还没有已关闭缺陷。请先到【缺陷管理】修复并关闭缺陷，再生成回归任务。' };
+    var added = 0;
+    closed.forEach(function (d) {
+      if (p.regressions.some(function (r) { return r.defect === d.code; })) return;
+      S.addRegression({ defect: d.code, title: '回归验证：' + d.title, scope: '缺陷复测' });
+      added++;
+    });
+    S.save();
+    var r = gateText('regression', '回归验证');
+    r.text = '按已关闭缺陷派生 ' + added + ' 条回归任务（累计 ' + p.regressions.length + ' 条）。\n请在数据区回填回归结果与回归范围。\n\n' + r.text;
+    return r;
+  }
+
+  function passAllRegressions(p) {
+    if (!p.regressions.length) return { ok: false, kind: 'error', text: '还没有回归任务，请先点「生成回归任务」。' };
+    var n = 0;
+    p.regressions.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    S.save();
+    var r = gateText('regression', '回归验证');
+    r.text = '已将 ' + n + ' 条回归任务标记为通过。\n\n' + r.text;
+    return r;
+  }
+
   // ---------------- 发版 / 总览 ----------------
   function releaseCheck(p) {
     var g = G.releaseGate(p);
@@ -253,6 +334,7 @@
     out.push('', '发版就绪：' + (p.releaseReady ? '是 ✅' : '否 ⛔'));
     out.push('需求源 ' + p.sources.length + ' · 需求 ' + p.requirements.length + ' · 手工用例 ' + p.cases.length + ' · 接口用例 ' + p.apiCases.length + ' · 缺陷 ' + p.defects.length);
     out.push('日志 ' + p.logs.length + ' · 定位记录 ' + p.diagnoses.length);
+    out.push('手工执行 ' + (p.manualRuns || []).length + ' · 自动化执行 ' + (p.autoRuns || []).length + ' · 回归验证 ' + (p.regressions || []).length);
     return lines(out);
   }
 
@@ -276,9 +358,19 @@
       case 'manual:gate':         ref = gateText('manual', label); break;
       case 'manual:score':        ref = { ok: true, kind: 'score', text: scoreText(label, G.manualScore(p)) }; break;
 
+      case 'manualexec:generate': ref = genManualRuns(p); break;
+      case 'manualexec:passall':  ref = passAllManualRuns(p); break;
+      case 'manualexec:gate':     ref = gateText('manualexec', label); break;
+      case 'manualexec:score':    ref = { ok: true, kind: 'score', text: scoreText(label, G.manualExecScore(p)) }; break;
+
       case 'automation:record':   ref = recordAll(p); break;
       case 'automation:gate':     ref = gateText('automation', label); break;
       case 'automation:score':    ref = { ok: true, kind: 'score', text: scoreText(label, G.automationScore(p)) }; break;
+
+      case 'autoexec:generate':   ref = genAutoRuns(p); break;
+      case 'autoexec:passall':    ref = passAllAutoRuns(p); break;
+      case 'autoexec:gate':       ref = gateText('autoexec', label); break;
+      case 'autoexec:score':      ref = { ok: true, kind: 'score', text: scoreText(label, G.autoExecScore(p)) }; break;
 
       case 'api:apilist':         ref = setApiList(p, payload); break;
       case 'api:generate':        ref = generateApiCases(p); break;
@@ -297,6 +389,11 @@
       case 'buglocate:fromlogs':   ref = deriveDiagnoses(p); break;
       case 'buglocate:gate':       ref = gateText('buglocate', label); break;
       case 'buglocate:score':      ref = { ok: true, kind: 'score', text: scoreText(label, G.diagnoseScore(p)) }; break;
+
+      case 'regression:generate': ref = genRegressions(p); break;
+      case 'regression:passall':  ref = passAllRegressions(p); break;
+      case 'regression:gate':     ref = gateText('regression', label); break;
+      case 'regression:score':    ref = { ok: true, kind: 'score', text: scoreText(label, G.regressionScore(p)) }; break;
 
       case 'release:release':     ref = releaseCheck(p); break;
       case 'release:status':      ref = { ok: true, kind: 'normal', text: statusText(p) }; break;
@@ -323,16 +420,19 @@
       '',
       '1. 顶部创建项目 → 在【需求来源】导入文档/图片/链接，或直接粘贴需求正文。',
       '2. 点左侧任选模块 → 点该模块的操作按钮执行，结果会显示在【执行结果】里。',
-      '3. 每个模块的「检查门禁」由数据计算通过与否；三个模块有 100 分评分卡。',
+      '3. 每个模块的「检查门禁」由数据计算通过与否；多个模块有 100 分评分卡。',
       '',
       '• 需求分析：解析需求源 → 拆分模块 → 确认 P0 → 检查门禁（通过后派生需求清单）',
       '• 手工用例：生成用例 → 一键评审 → 登记安全类别 → 检查门禁 → 评分卡',
+      '• 手工执行：生成执行任务 → 回填结果/全部通过 → 检查门禁 → 评分卡',
       '• 自动化用例：把用例标为可自动化 → 全部标记录制 → 检查门禁 → 评分卡',
+      '• 自动化执行：生成回放任务 → 回填结果/断言 → 检查门禁 → 评分卡',
       '• 接口测试：登记接口清单 → 生成接口用例 → 设置执行状态 → 检查门禁 → 评分卡',
       '• 缺陷管理：登记缺陷 → 改级别/状态 → 检查门禁（未关闭 P0 = 0）',
       '• 日志分析：导入日志文本 → 归类错误 → 关联缺陷 → 检查门禁 → 评分卡',
       '• Bug定位：从错误日志派生或手动登记 → 补根因/方案 → 检查门禁 → 评分卡',
-      '• 发版门禁：汇总前七模块（日志/定位有数据才纳入）+ 执行率 100% + 通过率 ≥80% + P0 归零'
+      '• 回归验证：从已关闭缺陷派生 → 回填回归结果/范围 → 检查门禁 → 评分卡',
+      '• 发版门禁：汇总各模块（执行/回归有数据才纳入）+ 执行率 100% + 通过率 ≥80% + P0 归零'
     ]);
   }
 
