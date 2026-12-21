@@ -42,7 +42,21 @@
         { key: 'add', label: '登记缺陷', kind: 'primary', tip: '新增缺陷并设置级别与负责人' },
         { key: 'gate', label: '检查门禁', kind: 'gate', tip: '未关闭 P0 必须为 0' }
       ] },
-    { id: 'release', name: '发版门禁', icon: '🚦', color: '#f59e0b', desc: '汇总五个模块门禁与执行率/通过率，判断能否发版', gates: 'check_execution.py + check_defects.py + ...', score: null,
+    { id: 'loganalysis', name: '日志分析', icon: '📊', color: '#0ea5e9', desc: '导入日志、解析级别、归类错误并统计高频问题', gates: 'check_logs.py', score: 'log',
+      actions: [
+        { key: 'importlog', label: '导入日志文本', kind: 'primary', tip: '粘贴运行日志，按行解析出 ERROR/WARN/INFO/DEBUG' },
+        { key: 'analyze', label: '归类未分类错误', kind: 'normal', tip: '把未归类的 ERROR/WARN 批量归到功能/性能/安全/数据/环境' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '日志已解析、ERROR 已归类、错误已关联缺陷' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '解析/归类/根因/闭环四维评分' }
+      ] },
+    { id: 'buglocate', name: 'Bug定位', icon: '🎯', color: '#e11d48', desc: '记录根因分析、影响范围与解决方案并关联缺陷', gates: 'check_diagnose.py', score: 'diagnose',
+      actions: [
+        { key: 'add', label: '登记定位记录', kind: 'primary', tip: '记录现象、影响范围、根因、解决方案并关联缺陷' },
+        { key: 'fromlogs', label: '从错误日志派生', kind: 'normal', tip: '按高频未归类错误生成定位草稿' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '每条定位都有根因与解决方案' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '现象/根因/方案/验证四维评分' }
+      ] },
+    { id: 'release', name: '发版门禁', icon: '🚦', color: '#f59e0b', desc: '汇总七个模块门禁与执行率/通过率，判断能否发版', gates: 'check_execution.py + check_defects.py + ...', score: null,
       actions: [
         { key: 'release', label: '发版检查', kind: 'primary', tip: '汇总各模块门禁、执行率、通过率、P0' },
         { key: 'status', label: '平台总览', kind: 'normal', tip: '查看六模块状态与各产物数量' }
@@ -81,6 +95,13 @@
   var FLOW_TYPES = ['基本流', '备选流', '异常流'];
   var TEST_METHODS = ['等价类划分', '边界值分析', '判定表', '因果图', '场景法', '正交试验', '错误推测'];
 
+  // 日志分析
+  var LOG_LEVELS = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'FATAL'];
+  var LOG_CATEGORIES = ['功能', '性能', '安全', '数据', '环境', '未分类'];
+  // Bug定位
+  var DIAGNOSE_STATUS = ['待定位', '定位中', '已定位', '已验证'];
+  var DIAGNOSE_CAUSES = ['代码逻辑', '数据异常', '环境配置', '第三方依赖', '并发时序', '需求理解偏差', '其他'];
+
   function uid(prefix) { return (prefix || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function now() {
     var d = new Date();
@@ -98,7 +119,7 @@
 
   function emptyState() {
     return {
-      version: 4, users: [], projects: [], accounts: [], currentAccountId: null,
+      version: 5, users: [], projects: [], accounts: [], currentAccountId: null,
       currentProjectId: null, currentModuleId: 'requirement', view: 'dashboard', activity: []
     };
   }
@@ -111,7 +132,7 @@
   }
 
   function normalize(s) {
-    s.version = 4;
+    s.version = 5;
     if (!Array.isArray(s.accounts)) s.accounts = [];
     if (!s.accounts.length && !Array.isArray(s.users)) seedAccount(s);
     if (!s.accounts.length && Array.isArray(s.users) && s.users.length) {
@@ -136,6 +157,9 @@
       if (!Array.isArray(p.cases)) p.cases = [];
       if (!Array.isArray(p.apiCases)) p.apiCases = [];
       if (!Array.isArray(p.defects)) p.defects = [];
+      if (!Array.isArray(p.logs)) p.logs = [];
+      if (!Array.isArray(p.diagnoses)) p.diagnoses = [];
+      if (p.artifacts.logText === undefined) p.artifacts.logText = '';
       if (!Array.isArray(p.members)) p.members = s.accounts.map(function (a) { return a.id; });
       p.modules = p.modules || {};
       MODULES.forEach(function (m) {
@@ -223,8 +247,8 @@
       createdAt: now(), updatedAt: now(), owner: state.currentAccountId,
       members: state.accounts.map(function (a) { return a.id; }),
       modules: mods, releaseReady: false,
-      requirements: [], cases: [], apiCases: [], defects: [],
-      artifacts: { parseText: '', modules: '', p0Questions: '', securityCats: [], apiList: '' },
+      requirements: [], cases: [], apiCases: [], defects: [], logs: [], diagnoses: [],
+      artifacts: { parseText: '', modules: '', p0Questions: '', securityCats: [], apiList: '', logText: '' },
       sources: [], currentSourceId: null, ops: [], blockers: []
     };
     state.projects.push(p);
@@ -352,10 +376,27 @@
     }, data);
     p.defects.push(d); save(); return d;
   }
+  function addLog(data) {
+    var p = currentProject(); if (!p) return null;
+    var l = Object.assign({
+      id: uid('log'), code: 'LOG_' + p.abbrev + '_' + p3(p.logs.length + 1),
+      time: '', level: 'INFO', source: '', message: '', category: '未分类', count: 1, defect: ''
+    }, data);
+    p.logs.push(l); save(); return l;
+  }
+  function addDiagnose(data) {
+    var p = currentProject(); if (!p) return null;
+    var d = Object.assign({
+      id: uid('dia'), code: 'DIA_' + p.abbrev + '_' + p3(p.diagnoses.length + 1),
+      title: '', symptom: '', impact: '', rootCause: '', causeType: '代码逻辑',
+      solution: '', defect: '', status: '待定位', severity: 'P1'
+    }, data);
+    p.diagnoses.push(d); save(); return d;
+  }
 
   // ---- 导入导出 ----
   function exportBundle() {
-    return JSON.stringify({ app: 'test-intelligence-platform', version: 4, exportedAt: now(), state: state }, null, 2);
+    return JSON.stringify({ app: 'test-intelligence-platform', version: 5, exportedAt: now(), state: state }, null, 2);
   }
   function importBundle(json) {
     var obj = JSON.parse(json);
@@ -377,6 +418,8 @@
   global.Store = {
     MODULES: MODULES, ROLES: ROLES, TEST_TYPES: TEST_TYPES, SOURCE_TYPES: SOURCE_TYPES,
     MANUAL_DIMENSIONS: MANUAL_DIMENSIONS, FLOW_TYPES: FLOW_TYPES, TEST_METHODS: TEST_METHODS,
+    LOG_LEVELS: LOG_LEVELS, LOG_CATEGORIES: LOG_CATEGORIES,
+    DIAGNOSE_STATUS: DIAGNOSE_STATUS, DIAGNOSE_CAUSES: DIAGNOSE_CAUSES,
     get state() { return state; },
     save: save, log: log, now: now, uid: uid, hash: hash,
     register: register, login: login, logout: logout, currentUser: currentUser, roleOf: roleOf, userName: userName,
@@ -387,6 +430,7 @@
     pushOp: pushOp, clearOps: clearOps,
     recordGate: recordGate, setModuleOwner: setModuleOwner, addBlocker: addBlocker, resolveBlocker: resolveBlocker,
     addReq: addReq, addCase: addCase, addApiCase: addApiCase, addDefect: addDefect,
+    addLog: addLog, addDiagnose: addDiagnose,
     exportBundle: exportBundle, importBundle: importBundle, resetAll: resetAll
   };
 })(window);
