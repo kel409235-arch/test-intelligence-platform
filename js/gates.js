@@ -113,6 +113,42 @@
     return [ok('check_defects.py', '未关闭 P0 = 0')];
   }
 
+  // 日志分析
+  function logChecks(p) {
+    var out = [], logs = p.logs || [];
+    if (!logs.length) out.push(fail('check_logs.py', '还没有日志条目，请先导入日志文本'));
+    else {
+      out.push(ok('check_logs.py', '已解析 ' + logs.length + ' 条日志'));
+      var errs = logs.filter(function (l) { return l.level === 'ERROR' || l.level === 'FATAL'; });
+      var uncat = errs.filter(function (l) { return !l.category || l.category === '未分类'; });
+      if (uncat.length) out.push(fail('check_logs.py', uncat.length + '/' + errs.length + ' 条 ERROR 未归类'));
+      else if (errs.length) {
+        var noDef = errs.filter(function (l) { return !l.defect; });
+        if (noDef.length) out.push(fail('check_logs.py', noDef.length + ' 条 ERROR 未关联缺陷'));
+        else out.push(ok('check_logs.py', 'ERROR ' + errs.length + ' 条已归类并关联缺陷'));
+      } else out.push(ok('check_logs.py', '无 ERROR 级别日志'));
+    }
+    return out;
+  }
+
+  // Bug定位
+  function diagnoseChecks(p) {
+    var out = [], ds = p.diagnoses || [];
+    if (!ds.length) out.push(fail('check_diagnose.py', '还没有定位记录'));
+    else {
+      var noCause = ds.filter(function (d) { return !d.rootCause || !d.rootCause.trim(); });
+      if (noCause.length) out.push(fail('check_diagnose.py', noCause.length + '/' + ds.length + ' 条缺根因分析'));
+      else out.push(ok('check_diagnose.py', '全部 ' + ds.length + ' 条已填写根因'));
+      var noSol = ds.filter(function (d) { return !d.solution || !d.solution.trim(); });
+      if (noSol.length) out.push(fail('check_diagnose.py', noSol.length + ' 条缺解决方案'));
+      else out.push(ok('check_diagnose.py', '全部已填写解决方案'));
+      var p0 = ds.filter(function (d) { return d.severity === 'P0' && d.status !== '已验证'; });
+      if (p0.length) out.push(fail('check_diagnose.py', p0.length + ' 条 P0 定位未验证'));
+      else out.push(ok('check_diagnose.py', 'P0 定位均已验证'));
+    }
+    return out;
+  }
+
   // 执行追踪（发版用）
   function executionChecks(p) {
     var out = [], cases = p.cases || [];
@@ -138,6 +174,8 @@
       case 'automation': return automationChecks(p);
       case 'api': return apiChecks(p);
       case 'defect': return defectChecks(p);
+      case 'loganalysis': return logChecks(p);
+      case 'buglocate': return diagnoseChecks(p);
       case 'release': return releaseGate(p).checks;
       default: return [];
     }
@@ -153,6 +191,15 @@
       var name = S.moduleDef(id).name;
       checks.push(pass ? ok('module:' + name, '已通过') : fail('module:' + name, pass ? '' : summarize(cs)));
     });
+    // 日志分析 / Bug定位：有数据才纳入发版判定，避免无日志的项目被误阻断
+    if ((p.logs || []).length) {
+      var lc = logChecks(p), lp = lc.every(function (c) { return c.code === 0; });
+      checks.push(lp ? ok('module:日志分析', '已通过') : fail('module:日志分析', summarize(lc)));
+    }
+    if ((p.diagnoses || []).length) {
+      var dc = diagnoseChecks(p), dp = dc.every(function (c) { return c.code === 0; });
+      checks.push(dp ? ok('module:Bug定位', '已通过') : fail('module:Bug定位', summarize(dc)));
+    }
     executionChecks(p).forEach(function (c) { checks.push(c); });
     var pass = checks.every(function (c) { return c.code === 0; });
     // 状态必须双向同步：曾经可发版，后来新增未关闭 P0/模块回退，都要即时撤销就绪标记
@@ -244,10 +291,58 @@
     };
   }
 
+  // 日志分析评分卡：解析覆盖30 + 错误归类25 + 根因关联25 + 缺陷闭环20
+  function logScore(p) {
+    var logs = p.logs || [];
+    var errs = logs.filter(function (l) { return l.level === 'ERROR' || l.level === 'FATAL'; });
+    var parsed = logs.length ? Math.min(30, logs.length * 3) : 0;
+    var cat = errs.filter(function (l) { return l.category && l.category !== '未分类'; }).length;
+    var catScore = errs.length ? Math.round(cat / errs.length * 25) : 25;
+    var rooted = errs.filter(function (l) { return l.rootCause && l.rootCause.trim(); }).length;
+    var rootScore = errs.length ? Math.round(rooted / errs.length * 25) : 25;
+    var linked = errs.filter(function (l) { return l.defect; }).length;
+    var linkScore = errs.length ? Math.round(linked / errs.length * 20) : 20;
+    var total = parsed + catScore + rootScore + linkScore;
+    return {
+      total: total, grade: grade(total), rule: gradeRule(total),
+      dims: [
+        { name: '解析覆盖', score: parsed, max: 30, detail: logs.length + ' 条日志已解析' },
+        { name: '错误归类', score: catScore, max: 25, detail: cat + '/' + errs.length + ' 条 ERROR 已归类' },
+        { name: '根因关联', score: rootScore, max: 25, detail: rooted + '/' + errs.length + ' 条有根因' },
+        { name: '缺陷闭环', score: linkScore, max: 20, detail: linked + '/' + errs.length + ' 条关联缺陷' }
+      ]
+    };
+  }
+
+  // Bug定位评分卡：现象描述25 + 根因分析30 + 解决方案25 + 验证闭环20
+  function diagnoseScore(p) {
+    var ds = p.diagnoses || [];
+    var sym = ds.filter(function (d) { return d.symptom && d.symptom.trim(); }).length;
+    var symScore = ds.length ? Math.round(sym / ds.length * 25) : 0;
+    var root = ds.filter(function (d) { return d.rootCause && d.rootCause.trim(); }).length;
+    var rootScore = ds.length ? Math.round(root / ds.length * 30) : 0;
+    var sol = ds.filter(function (d) { return d.solution && d.solution.trim(); }).length;
+    var solScore = ds.length ? Math.round(sol / ds.length * 25) : 0;
+    var verified = ds.filter(function (d) { return d.status === '已验证'; }).length;
+    var verScore = ds.length ? Math.round(verified / ds.length * 20) : 0;
+    var total = symScore + rootScore + solScore + verScore;
+    return {
+      total: total, grade: grade(total), rule: gradeRule(total),
+      dims: [
+        { name: '现象描述', score: symScore, max: 25, detail: sym + '/' + ds.length + ' 条有现象' },
+        { name: '根因分析', score: rootScore, max: 30, detail: root + '/' + ds.length + ' 条有根因' },
+        { name: '解决方案', score: solScore, max: 25, detail: sol + '/' + ds.length + ' 条有方案' },
+        { name: '验证闭环', score: verScore, max: 20, detail: verified + '/' + ds.length + ' 条已验证' }
+      ]
+    };
+  }
+
   function scoreFor(moduleId, p) {
     if (moduleId === 'manual') return manualScore(p);
     if (moduleId === 'automation') return automationScore(p);
     if (moduleId === 'api') return apiScore(p);
+    if (moduleId === 'loganalysis') return logScore(p);
+    if (moduleId === 'buglocate') return diagnoseScore(p);
     return null;
   }
 
@@ -264,6 +359,7 @@
     SEC_CATS: SEC_CATS,
     checksForModule: checksForModule, releaseGate: releaseGate,
     manualScore: manualScore, automationScore: automationScore, apiScore: apiScore,
+    logScore: logScore, diagnoseScore: diagnoseScore,
     scoreFor: scoreFor, grade: grade, summarize: summarize, summarizeDim: summarizeDim
   };
 })(window);
