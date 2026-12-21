@@ -80,7 +80,7 @@
     var acc = S.currentUser(), p = S.currentProject();
     $('heroTitle').textContent = '你好，' + (acc ? acc.displayName : '用户') + ' 👋';
     $('heroSub').textContent = p
-      ? '当前项目「' + p.name + '」· 6 个模块持续汇总产物与门禁状态，选择一个开始工作。'
+      ? '当前项目「' + p.name + '」· 8 个模块持续汇总产物与门禁状态，选择一个开始工作。'
       : '还没有项目。点「新建项目」创建第一个项目，选择测试类型后即可开始。';
     $('heroContinue').classList.toggle('hidden', !p);
     $('heroContinue').onclick = function () { if (p) { S.selectModule(S.state.currentModuleId || 'requirement'); refreshAll(); } };
@@ -88,7 +88,7 @@
 
     // 完成度
     var passed = p ? S.MODULES.filter(function (m) { return p.modules[m.id] && p.modules[m.id].status === 'passed'; }).length : 0;
-    $('heroPercent').textContent = Math.round(passed / 6 * 100);
+    $('heroPercent').textContent = Math.round(passed / S.MODULES.length * 100);
 
     // 统计卡
     var stats = [
@@ -96,7 +96,9 @@
       { icon: '📋', color: '#f5f3ff', n: p ? p.requirements.length : 0, l: '需求条目' },
       { icon: '📝', color: '#e0f2fe', n: p ? p.cases.length : 0, l: '手工用例' },
       { icon: '🔌', color: '#ccfbf1', n: p ? p.apiCases.length : 0, l: '接口用例' },
-      { icon: '🐞', color: '#ffe4e6', n: p ? p.defects.length : 0, l: '缺陷' }
+      { icon: '🐞', color: '#ffe4e6', n: p ? p.defects.length : 0, l: '缺陷' },
+      { icon: '📊', color: '#e0f2fe', n: p ? p.logs.length : 0, l: '日志条目' },
+      { icon: '🎯', color: '#ffe4e6', n: p ? p.diagnoses.length : 0, l: '定位记录' }
     ];
     $('dashStats').innerHTML = stats.map(function (s) {
       return '<div class="stat-card"><div class="stat-ico" style="background:' + s.color + '">' + s.icon + '</div><div><div class="stat-num">' + s.n + '</div><div class="stat-lbl">' + s.l + '</div></div></div>';
@@ -358,11 +360,26 @@
       }); return;
     } else if (key === 'apilist') {
       modal('登记接口清单', [{ k: 'text', l: '每行一个接口路径', v: p.artifacts.apiList || '/api/login\n/api/order', ta: true }], function (d) { doRun(mid, key, label, d); }); return;
-    } else if (key === 'add') {
+    } else if (key === 'add' && mid === 'defect') {
       modal('登记缺陷', [
         { k: 'title', l: '缺陷标题', v: '' },
         { k: 'severity', l: '严重级别', v: 'P1', opts: ['P0', 'P1', 'P2'] },
         { k: 'owner', l: '负责人', v: '' }
+      ], function (d) { doRun(mid, key, label, d); }); return;
+    } else if (key === 'importlog') {
+      modal('导入日志文本', [{ k: 'text', l: '每行一条日志，可含 ERROR/WARN/INFO/DEBUG 关键字与时间戳', v: p.artifacts.logText || '', ta: true }], function (d) { doRun(mid, key, label, d); }); return;
+    } else if (key === 'analyze') {
+      modal('归类未分类错误', [{ k: 'category', l: '归类到', v: '功能', opts: S.LOG_CATEGORIES.filter(function (c) { return c !== '未分类'; }) }], function (d) { doRun(mid, key, label, d); }); return;
+    } else if (key === 'add' && mid === 'buglocate') {
+      modal('登记定位记录', [
+        { k: 'title', l: '定位标题', v: '' },
+        { k: 'symptom', l: '故障现象', v: '', ta: true },
+        { k: 'impact', l: '影响范围', v: '' },
+        { k: 'rootCause', l: '根因分析', v: '', ta: true },
+        { k: 'causeType', l: '根因类型', v: '代码逻辑', opts: S.DIAGNOSE_CAUSES },
+        { k: 'solution', l: '解决方案', v: '', ta: true },
+        { k: 'severity', l: '严重级别', v: 'P1', opts: ['P0', 'P1', 'P2'] },
+        { k: 'defect', l: '关联缺陷编号', v: '' }
       ], function (d) { doRun(mid, key, label, d); }); return;
     }
     doRun(mid, key, label, payload);
@@ -417,6 +434,8 @@
     else if (m.id === 'automation') renderAutomation(box, p);
     else if (m.id === 'api') renderApi(box, p);
     else if (m.id === 'defect') renderDefect(box, p);
+    else if (m.id === 'loganalysis') renderLog(box, p);
+    else if (m.id === 'buglocate') renderDiagnose(box, p);
     else if (m.id === 'release') renderRelease(box, p);
   }
 
@@ -550,6 +569,79 @@
       { k: 'owner', l: '负责人', v: d ? d.owner : '' },
       { k: 'notes', l: '备注', v: d ? d.notes : '', ta: true }
     ], function (data) { if (d) Object.assign(d, data); else S.addDefect(data); refreshAll(); toast(d ? '已保存' : '已新增'); });
+  }
+
+  function renderLog(box, p) {
+    var logs = p.logs || [];
+    var errs = logs.filter(function (l) { return l.level === 'ERROR' || l.level === 'FATAL'; });
+    var levelCount = {};
+    S.LOG_LEVELS.forEach(function (lv) { levelCount[lv] = logs.filter(function (l) { return l.level === lv; }).length; });
+    var html = '<div class="data-head"><h3>日志概览 (' + logs.length + ')</h3><button class="mini-btn" id="addLog">＋ 手工添加</button></div>';
+    html += '<div class="log-summary">' + S.LOG_LEVELS.map(function (lv) {
+      var cls = lv === 'ERROR' || lv === 'FATAL' ? 'blocked' : lv === 'WARN' ? 'p1' : 'p2';
+      return '<span class="pill ' + cls + '">' + lv + ' ' + levelCount[lv] + '</span>';
+    }).join('') + '<span class="pill active">ERROR ' + errs.length + '</span></div>';
+    if (!logs.length) html += '<div class="empty"><span class="big">📊</span>点「导入日志文本」解析，或手工添加</div>';
+    logs.forEach(function (l) {
+      var lc = l.level === 'ERROR' || l.level === 'FATAL' ? 'p0' : l.level === 'WARN' ? 'p1' : 'p2';
+      html += '<div class="item"><div class="code">' + esc(l.code) + (l.count > 1 ? ' ×' + l.count : '') + (l.time ? ' · ' + esc(l.time) : '') + '</div>' +
+        '<div class="title" style="font-weight:600;font-size:12px">' + esc(l.message) + '</div>' +
+        '<div class="meta"><span class="pill ' + lc + '">' + esc(l.level) + '</span>' +
+        (l.source ? '<span>' + esc(l.source) + '</span>' : '') +
+        '<span class="pill ' + (l.category === '未分类' || l.category === '—' ? 'pending' : 'passed') + '">' + esc(l.category || '未分类') + '</span>' +
+        (l.defect ? '<span class="pill active">' + esc(l.defect) + '</span>' : '') +
+        '<span style="flex:1"></span><button class="mini-btn" data-editlog="' + l.id + '">编辑</button>' +
+        '<button class="mini-btn danger" data-dellog="' + l.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('addLog').onclick = function () { editLog(null); };
+    box.querySelectorAll('[data-editlog]').forEach(function (b) { b.onclick = function () { editLog(b.dataset.editlog); }; });
+    box.querySelectorAll('[data-dellog]').forEach(function (b) { b.onclick = function () { p.logs = p.logs.filter(function (x) { return x.id !== b.dataset.dellog; }); S.save(); refreshAll(); }; });
+  }
+  function editLog(id) {
+    var p = S.currentProject(), l = id ? p.logs.find(function (x) { return x.id === id; }) : null;
+    modal(l ? '编辑日志 ' + l.code : '手工添加日志', [
+      { k: 'message', l: '日志内容', v: l ? l.message : '', ta: true },
+      { k: 'level', l: '级别', v: l ? l.level : 'ERROR', opts: S.LOG_LEVELS },
+      { k: 'time', l: '时间', v: l ? l.time : '' },
+      { k: 'source', l: '来源', v: l ? l.source : '' },
+      { k: 'category', l: '归类', v: l ? l.category : '未分类', opts: S.LOG_CATEGORIES },
+      { k: 'rootCause', l: '根因', v: l ? l.rootCause || '' : '', ta: true },
+      { k: 'defect', l: '关联缺陷编号', v: l ? l.defect || '' : '' }
+    ], function (d) { if (l) Object.assign(l, d); else S.addLog(d); refreshAll(); toast(l ? '已保存' : '已添加'); });
+  }
+
+  function renderDiagnose(box, p) {
+    var ds = p.diagnoses || [];
+    var html = '<div class="data-head"><h3>定位记录 (' + ds.length + ')</h3><button class="mini-btn" id="addDia">＋ 新增</button></div>';
+    if (!ds.length) html += '<div class="empty"><span class="big">🎯</span>点「从错误日志派生」或「登记定位记录」开始</div>';
+    ds.forEach(function (d) {
+      var sc = d.status === '已验证' ? 'passed' : d.status === '已定位' ? 'active' : d.status === '定位中' ? 'p1' : 'pending';
+      html += '<div class="item"><div class="code">' + esc(d.code) + ' · ' + esc(d.causeType || '') + '</div><div class="title">' + esc(d.title) + '</div>' +
+        '<div class="meta"><span class="pill ' + sc + '">' + esc(d.status) + '</span>' +
+        '<span class="pill ' + d.severity.toLowerCase() + '">' + esc(d.severity) + '</span>' +
+        (d.defect ? '<span class="pill active">' + esc(d.defect) + '</span>' : '') +
+        '<span style="flex:1"></span><button class="mini-btn" data-editdia="' + d.id + '">编辑</button>' +
+        '<button class="mini-btn danger" data-deldia="' + d.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('addDia').onclick = function () { editDiagnose(null); };
+    box.querySelectorAll('[data-editdia]').forEach(function (b) { b.onclick = function () { editDiagnose(b.dataset.editdia); }; });
+    box.querySelectorAll('[data-deldia]').forEach(function (b) { b.onclick = function () { p.diagnoses = p.diagnoses.filter(function (x) { return x.id !== b.dataset.deldia; }); S.save(); refreshAll(); }; });
+  }
+  function editDiagnose(id) {
+    var p = S.currentProject(), d = id ? p.diagnoses.find(function (x) { return x.id === id; }) : null;
+    modal(d ? '编辑定位 ' + d.code : '新增定位记录', [
+      { k: 'title', l: '定位标题', v: d ? d.title : '' },
+      { k: 'symptom', l: '故障现象', v: d ? d.symptom : '', ta: true },
+      { k: 'impact', l: '影响范围', v: d ? d.impact : '' },
+      { k: 'rootCause', l: '根因分析', v: d ? d.rootCause : '', ta: true },
+      { k: 'causeType', l: '根因类型', v: d ? d.causeType : '代码逻辑', opts: S.DIAGNOSE_CAUSES },
+      { k: 'solution', l: '解决方案', v: d ? d.solution : '', ta: true },
+      { k: 'severity', l: '严重级别', v: d ? d.severity : 'P1', opts: ['P0', 'P1', 'P2'] },
+      { k: 'status', l: '状态', v: d ? d.status : '待定位', opts: S.DIAGNOSE_STATUS },
+      { k: 'defect', l: '关联缺陷编号', v: d ? d.defect : '' }
+    ], function (data) { if (d) Object.assign(d, data); else S.addDiagnose(data); refreshAll(); toast(d ? '已保存' : '已新增'); });
   }
 
   function renderRelease(box, p) {
