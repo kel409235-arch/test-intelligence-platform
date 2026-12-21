@@ -5,7 +5,7 @@
  */
 (function (global) {
   'use strict';
-  var S = global.Store, G = global.Gates;
+  var S = global.Store, G = global.Gates, R = global.Report;
 
   function lines(arr) { return arr.join('\n'); }
 
@@ -313,6 +313,45 @@
     return r;
   }
 
+  // ---------------- 测试报告输出 ----------------
+  function generateReport(p) {
+    var r = R.build(p);
+    r.markdown = R.toMarkdown(r);
+    r.html = R.toHtml(r);
+    p.reports.unshift(r);
+    S.save();
+    S.log('生成测试报告 ' + r.code, 'report');
+    var top = [
+      '【测试报告 · 已生成】',
+      '报告编号：' + r.code,
+      '生成时间：' + r.generatedAt + '　生成人：' + r.generatedBy,
+      '报告版本：' + r.version + '　章节：' + r.sections.length + ' 个',
+      '',
+      '发版结论：' + (r.releaseReady ? '✅ 可发版' : '⛔ 不可发版'),
+      '',
+      '数据快照：需求 ' + r.stats.requirements + ' · 手工用例 ' + r.stats.cases + ' · 接口用例 ' + r.stats.apiCases +
+      ' · 缺陷 ' + r.stats.defects + ' · 手工执行 ' + r.stats.manualRuns + ' · 自动化执行 ' + r.stats.autoRuns + ' · 回归 ' + r.stats.regressions,
+      '',
+      '下一步：点「预览最新报告」查看正文，或点「导出 Markdown / 导出 HTML」保存报告。'
+    ];
+    return { ok: true, kind: 'report', text: lines(top) };
+  }
+
+  function previewReport(p) {
+    var r = (p.reports || [])[0];
+    if (!r) return { ok: false, kind: 'error', text: '还没有测试报告，请先点「生成测试报告」。' };
+    if (!r.markdown) r.markdown = R.toMarkdown(r);
+    return { ok: true, kind: 'report', text: r.markdown, reportId: r.id };
+  }
+
+  function exportReport(p, fmt) {
+    var r = (p.reports || [])[0];
+    if (!r) return { ok: false, kind: 'error', text: '还没有测试报告，请先点「生成测试报告」。' };
+    if (fmt === 'md') R.exportMarkdown(r, p);
+    else R.exportHtml(r, p);
+    return { ok: true, kind: 'normal', text: '已导出 ' + (fmt === 'md' ? 'Markdown（.md）' : 'HTML（.html，可用浏览器打印为 PDF）') + ' 报告：' + r.code + '。' };
+  }
+
   // ---------------- 发版 / 总览 ----------------
   function releaseCheck(p) {
     var g = G.releaseGate(p);
@@ -335,6 +374,7 @@
     out.push('需求源 ' + p.sources.length + ' · 需求 ' + p.requirements.length + ' · 手工用例 ' + p.cases.length + ' · 接口用例 ' + p.apiCases.length + ' · 缺陷 ' + p.defects.length);
     out.push('日志 ' + p.logs.length + ' · 定位记录 ' + p.diagnoses.length);
     out.push('手工执行 ' + (p.manualRuns || []).length + ' · 自动化执行 ' + (p.autoRuns || []).length + ' · 回归验证 ' + (p.regressions || []).length);
+    out.push('测试报告 ' + (p.reports || []).length + ' 份');
     return lines(out);
   }
 
@@ -397,6 +437,12 @@
 
       case 'release:release':     ref = releaseCheck(p); break;
       case 'release:status':      ref = { ok: true, kind: 'normal', text: statusText(p) }; break;
+
+      case 'report:generate':     ref = generateReport(p); break;
+      case 'report:preview':      ref = previewReport(p); break;
+      case 'report:exportmd':     ref = exportReport(p, 'md'); break;
+      case 'report:exporthtml':   ref = exportReport(p, 'html'); break;
+      case 'report:gate':         ref = gateText('report', label); break;
       default: ref = { ok: false, kind: 'error', text: '未知操作：' + moduleId + ':' + action };
     }
 
@@ -432,7 +478,8 @@
       '• 日志分析：导入日志文本 → 归类错误 → 关联缺陷 → 检查门禁 → 评分卡',
       '• Bug定位：从错误日志派生或手动登记 → 补根因/方案 → 检查门禁 → 评分卡',
       '• 回归验证：从已关闭缺陷派生 → 回填回归结果/范围 → 检查门禁 → 评分卡',
-      '• 发版门禁：汇总各模块（执行/回归有数据才纳入）+ 执行率 100% + 通过率 ≥80% + P0 归零'
+      '• 发版门禁：汇总各模块（执行/回归有数据才纳入）+ 执行率 100% + 通过率 ≥80% + P0 归零',
+      '• 测试报告：生成测试报告 → 预览最新报告 → 导出 Markdown / HTML → 检查门禁（数据须与当前一致）'
     ]);
   }
 

@@ -4,7 +4,7 @@
  */
 (function (global) {
   'use strict';
-  var S = global.Store, G = global.Gates, A = global.Agent;
+  var S = global.Store, G = global.Gates, A = global.Agent, R = global.Report;
   var $ = function (id) { return document.getElementById(id); };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -80,7 +80,7 @@
     var acc = S.currentUser(), p = S.currentProject();
     $('heroTitle').textContent = '你好，' + (acc ? acc.displayName : '用户') + ' 👋';
     $('heroSub').textContent = p
-      ? '当前项目「' + p.name + '」· 8 个模块持续汇总产物与门禁状态，选择一个开始工作。'
+      ? '当前项目「' + p.name + '」· ' + S.MODULES.length + ' 个模块持续汇总产物与门禁状态，选择一个开始工作。'
       : '还没有项目。点「新建项目」创建第一个项目，选择测试类型后即可开始。';
     $('heroContinue').classList.toggle('hidden', !p);
     $('heroContinue').onclick = function () { if (p) { S.selectModule(S.state.currentModuleId || 'requirement'); refreshAll(); } };
@@ -101,7 +101,8 @@
       { icon: '🎯', color: '#ffe4e6', n: p ? p.diagnoses.length : 0, l: '定位记录' },
       { icon: '✅', color: '#dcfce7', n: p ? (p.manualRuns || []).length : 0, l: '手工执行' },
       { icon: '⚡', color: '#fef3c7', n: p ? (p.autoRuns || []).length : 0, l: '自动化执行' },
-      { icon: '🔁', color: '#e0e7ff', n: p ? (p.regressions || []).length : 0, l: '回归验证' }
+      { icon: '🔁', color: '#e0e7ff', n: p ? (p.regressions || []).length : 0, l: '回归验证' },
+      { icon: '📑', color: '#f3e8ff', n: p ? (p.reports || []).length : 0, l: '测试报告' }
     ];
     $('dashStats').innerHTML = stats.map(function (s) {
       return '<div class="stat-card"><div class="stat-ico" style="background:' + s.color + '">' + s.icon + '</div><div><div class="stat-num">' + s.n + '</div><div class="stat-lbl">' + s.l + '</div></div></div>';
@@ -447,6 +448,7 @@
     else if (m.id === 'buglocate') renderDiagnose(box, p);
     else if (m.id === 'regression') renderRegression(box, p);
     else if (m.id === 'release') renderRelease(box, p);
+    else if (m.id === 'report') renderReport(box, p);
   }
 
   function renderRequirement(box, p) {
@@ -790,8 +792,52 @@
     box.innerHTML = html;
   }
 
+  function renderReport(box, p) {
+    var reports = p.reports || [];
+    var html = '<div class="data-head"><h3>测试报告 (' + reports.length + ')</h3><button class="mini-btn" id="genReport">＋ 生成报告</button></div>';
+    html += '<div class="log-summary"><span class="pill active">共 ' + reports.length + ' 份</span>' +
+      '<span class="pill ' + (reports.length && reports[0].releaseReady ? 'passed' : 'blocked') + '">' +
+      (reports.length && reports[0].releaseReady ? '最新：可发版' : '最新：不可发版') + '</span></div>';
+    if (!reports.length) html += '<div class="empty"><span class="big">📑</span>还没有报告。点「生成测试报告」按当前项目数据汇总生成。</div>';
+    reports.forEach(function (r, i) {
+      html += '<div class="item"><div class="code">' + esc(r.code) + (i === 0 ? ' · 最新' : '') + '</div>' +
+        '<div class="title">' + esc(r.title) + ' <span style="font-size:11px;color:var(--muted);font-weight:400">' + esc(r.version) + '</span></div>' +
+        '<div class="meta"><span class="pill ' + (r.releaseReady ? 'passed' : 'blocked') + '">' + (r.releaseReady ? '可发版' : '不可发版') + '</span>' +
+        '<span>' + esc(r.generatedAt) + '</span><span>' + esc(r.generatedBy) + '</span>' +
+        '<span>' + esc(r.typeName) + '</span><span>' + (r.sections || []).length + ' 章节</span>' +
+        '<span style="flex:1"></span>' +
+        '<button class="mini-btn" data-rprev="' + r.id + '">预览</button>' +
+        '<button class="mini-btn" data-rmd="' + r.id + '">MD</button>' +
+        '<button class="mini-btn" data-rhtml="' + r.id + '">HTML</button>' +
+        '<button class="mini-btn danger" data-rdel="' + r.id + '">删</button></div></div>';
+    });
+    box.innerHTML = html;
+    $('genReport').onclick = function () { doAction('generate', '生成测试报告'); };
+    box.querySelectorAll('[data-rprev]').forEach(function (b) { b.onclick = function () { showReportPreview(b.dataset.rprev); }; });
+    box.querySelectorAll('[data-rmd]').forEach(function (b) { b.onclick = function () { var r = p.reports.find(function (x) { return x.id === b.dataset.rmd; }); if (r) { R.exportMarkdown(r, p); toast('已导出 Markdown'); } }; });
+    box.querySelectorAll('[data-rhtml]').forEach(function (b) { b.onclick = function () { var r = p.reports.find(function (x) { return x.id === b.dataset.rhtml; }); if (r) { R.exportHtml(r, p); toast('已导出 HTML'); } }; });
+    box.querySelectorAll('[data-rdel]').forEach(function (b) { b.onclick = function () { p.reports = p.reports.filter(function (x) { return x.id !== b.dataset.rdel; }); S.save(); refreshAll(); toast('已删除报告'); }; });
+  }
+
+  function showReportPreview(id) {
+    var p = S.currentProject(); if (!p) return;
+    var r = (p.reports || []).find(function (x) { return x.id === id; });
+    if (!r) return;
+    $('modalTitle').textContent = '报告预览 · ' + r.code;
+    $('modal').querySelector('.modal-card').classList.add('wide');
+    $('modalBody').innerHTML = R.toPreviewHtml(r);
+    $('modalFoot').innerHTML = '<button class="btn-mini" id="modalCancel">关闭</button>' +
+      '<button class="btn-mini" id="prevMd">导出 MD</button>' +
+      '<button class="btn-mini" id="prevHtml" style="background:var(--brand);color:#fff;border-color:var(--brand)">导出 HTML</button>';
+    $('modal').classList.remove('hidden');
+    $('modalCancel').onclick = closeModal;
+    $('prevMd').onclick = function () { R.exportMarkdown(r, p); toast('已导出 Markdown'); };
+    $('prevHtml').onclick = function () { R.exportHtml(r, p); toast('已导出 HTML'); };
+  }
+
   // ================= 弹窗 =================
   function modal(title, fields, onOk) {
+    $('modal').querySelector('.modal-card').classList.remove('wide');
     $('modalTitle').textContent = title;
     var body = $('modalBody'); body.innerHTML = '';
     fields.forEach(function (f) {
@@ -807,7 +853,7 @@
     $('modalCancel').onclick = closeModal;
     $('modalOk').onclick = function () { var d = {}; body.querySelectorAll('[data-k]').forEach(function (el) { d[el.dataset.k] = el.value.trim(); }); closeModal(); onOk(d); };
   }
-  function closeModal() { $('modal').classList.add('hidden'); }
+  function closeModal() { $('modal').classList.add('hidden'); $('modal').querySelector('.modal-card').classList.remove('wide'); }
 
   function newProjectModal() {
     modal('新建项目', [

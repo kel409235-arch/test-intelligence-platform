@@ -81,6 +81,14 @@
       actions: [
         { key: 'release', label: '发版检查', kind: 'primary', tip: '汇总各模块门禁、执行率、通过率、P0' },
         { key: 'status', label: '平台总览', kind: 'normal', tip: '查看六模块状态与各产物数量' }
+      ] },
+    { id: 'report', name: '测试报告', icon: '📑', color: '#7c3aed', desc: '汇总各模块产物、评分与门禁，生成并导出测试报告', gates: 'check_report.py', score: null,
+      actions: [
+        { key: 'generate', label: '生成测试报告', kind: 'primary', tip: '按当前项目数据汇总生成一份新的测试报告' },
+        { key: 'preview', label: '预览最新报告', kind: 'normal', tip: '查看最新生成报告的正文预览' },
+        { key: 'exportmd', label: '导出 Markdown', kind: 'normal', tip: '把最新报告导出为 .md 文件' },
+        { key: 'exporthtml', label: '导出 HTML', kind: 'normal', tip: '把最新报告导出为可打印的 .html 文件' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '检查报告是否已生成、数据是否与当前项目一致' }
       ] }
   ];
 
@@ -186,6 +194,7 @@
       if (!Array.isArray(p.manualRuns)) p.manualRuns = [];
       if (!Array.isArray(p.autoRuns)) p.autoRuns = [];
       if (!Array.isArray(p.regressions)) p.regressions = [];
+      if (!Array.isArray(p.reports)) p.reports = [];
       if (p.artifacts.logText === undefined) p.artifacts.logText = '';
       if (!Array.isArray(p.members)) p.members = s.accounts.map(function (a) { return a.id; });
       p.modules = p.modules || {};
@@ -275,7 +284,7 @@
       members: state.accounts.map(function (a) { return a.id; }),
       modules: mods, releaseReady: false,
       requirements: [], cases: [], apiCases: [], defects: [], logs: [], diagnoses: [],
-      manualRuns: [], autoRuns: [], regressions: [],
+      manualRuns: [], autoRuns: [], regressions: [], reports: [],
       artifacts: { parseText: '', modules: '', p0Questions: '', securityCats: [], apiList: '', logText: '' },
       sources: [], currentSourceId: null, ops: [], blockers: []
     };

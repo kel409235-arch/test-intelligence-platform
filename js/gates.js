@@ -237,6 +237,32 @@
     return out;
   }
 
+  // 测试报告：须已生成报告，且报告数据快照与当前项目数据一致
+  function reportChecks(p) {
+    var out = [], reports = p.reports || [];
+    if (!reports.length) {
+      out.push(fail('check_report.py', '还没有测试报告，请点「生成测试报告」'));
+      return out;
+    }
+    out.push(ok('check_report.py', '已生成 ' + reports.length + ' 份报告（最新 ' + (reports[0].code || '—') + '）'));
+    // 数据一致性：报告快照的关键计数与当前项目是否一致
+    var snap = reports[0].stats;
+    if (snap && global.Report) {
+      var cur = global.Report.stats(p);
+      var keys = ['requirements', 'cases', 'apiCases', 'defects', 'logs', 'diagnoses', 'manualRuns', 'autoRuns', 'regressions'];
+      var changed = keys.filter(function (k) { return Number(snap[k]) !== Number(cur[k]); });
+      if (changed.length) out.push(fail('check_report.py', '报告数据已过期（' + changed.join('/') + ' 有变化），请重新生成测试报告'));
+      else out.push(ok('check_report.py', '报告数据与当前项目一致'));
+    } else if (snap) {
+      out.push(ok('check_report.py', '报告数据快照已就绪'));
+    }
+    // 章节完整性
+    var secs = reports[0].sections || [];
+    if (secs.length >= 8) out.push(ok('check_report.py', '报告含 ' + secs.length + ' 个章节'));
+    else out.push(fail('check_report.py', '报告章节不完整，请重新生成'));
+    return out;
+  }
+
   function checksForModule(id, p) {
     switch (id) {
       case 'requirement': return reqChecks(p);
@@ -249,6 +275,7 @@
       case 'loganalysis': return logChecks(p);
       case 'buglocate': return diagnoseChecks(p);
       case 'regression': return regressionChecks(p);
+      case 'report': return reportChecks(p);
       case 'release': return releaseGate(p).checks;
       default: return [];
     }
