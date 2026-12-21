@@ -104,6 +104,9 @@ label{display:block;font-size:12px;font-weight:600;color:var(--ink2);margin:12px
 .module-status.active{color:var(--brand);background:#dbeafe}
 .module-status.pending{color:var(--muted);background:#f1f5f9}
 .module-score{font-size:10px;color:var(--muted);margin-top:2px}
+.module.disabled{opacity:.55;cursor:not-allowed}
+.module.disabled:hover{background:transparent}
+.module.disabled .module-icon{filter:grayscale(.6)}
 .side-foot{border-top:1px solid var(--line);padding:12px;display:flex;justify-content:space-around;font-size:11px;color:var(--muted)}
 .mini-stat{display:flex;flex-direction:column;align-items:center;gap:2px}
 .mini-stat b{font-size:15px;color:var(--ink)}
