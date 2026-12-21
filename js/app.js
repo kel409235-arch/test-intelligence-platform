@@ -135,24 +135,28 @@
   function refreshModules() {
     var p = S.currentProject(), box = $('moduleList'); box.innerHTML = '';
     $('navHome').classList.toggle('active', S.state.view === 'dashboard');
-    if (!p) return;
+    // 模块始终可见：即便还没建项目，也把全部功能模块列出来（灰显 + 点击提示）
     S.MODULES.forEach(function (m) {
-      var st = p.modules[m.id], sc = G.scoreFor(m.id, p);
+      var st = p && p.modules[m.id] ? p.modules[m.id] : { status: 'pending' };
+      var sc = p ? G.scoreFor(m.id, p) : null;
       var d = document.createElement('div');
-      d.className = 'module' + (S.state.view === 'module' && m.id === S.state.currentModuleId ? ' active' : '');
+      d.className = 'module' + (p && S.state.view === 'module' && m.id === S.state.currentModuleId ? ' active' : '') + (p ? '' : ' disabled');
       d.innerHTML = '<div class="module-icon" style="background:' + m.color + '18">' + m.icon + '</div>' +
         '<div class="module-info"><div class="module-name">' + m.name +
         '<span class="module-status ' + st.status + '">' + statusText(st.status) + '</span></div>' +
         (sc ? '<div class="module-score">评分 ' + sc.total + ' (' + sc.grade + ')</div>' : '') + '</div>';
-      d.onclick = function () { S.selectModule(m.id); refreshAll(); };
+      d.onclick = function () {
+        if (!p) { toast('请先新建一个项目，再进入功能模块'); return; }
+        S.selectModule(m.id); refreshAll();
+      };
       box.appendChild(d);
     });
     var badge = $('releaseBadge');
-    badge.textContent = p.releaseReady ? '可发版' : '未就绪';
-    badge.className = 'badge' + (p.releaseReady ? ' ready' : '');
-    $('statSrc').textContent = p.sources.length;
-    $('statReq').textContent = p.requirements.length;
-    $('statCase').textContent = p.cases.length;
+    badge.textContent = p ? (p.releaseReady ? '可发版' : '未就绪') : '未建项目';
+    badge.className = 'badge' + (p && p.releaseReady ? ' ready' : '');
+    $('statSrc').textContent = p ? p.sources.length : 0;
+    $('statReq').textContent = p ? p.requirements.length : 0;
+    $('statCase').textContent = p ? p.cases.length : 0;
   }
 
   function refreshModuleHead() {
