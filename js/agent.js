@@ -158,6 +158,80 @@
     return { ok: true, kind: 'normal', text: '已登记缺陷 ' + d.code + '（' + d.severity + '）。\n可在【缺陷管理】数据区改级别与状态；未关闭 P0 会阻断发版。' };
   }
 
+  // ---------------- 日志分析 ----------------
+  function parseLogText(p, payload) {
+    var text = (payload && payload.text || '').trim();
+    if (!text) return { ok: false, kind: 'error', text: '请粘贴日志文本，每行一条。' };
+    p.artifacts.logText = text;
+    var added = 0, skipped = 0;
+    text.split('\n').forEach(function (line) {
+      var s = line.trim(); if (!s) return;
+      var level = 'INFO';
+      var m = s.match(/\b(FATAL|ERROR|WARN|WARNING|INFO|DEBUG)\b/i);
+      if (m) { var u = m[1].toUpperCase(); level = u === 'WARNING' ? 'WARN' : u; }
+      var tm = s.match(/\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?/);
+      var src = '';
+      var sm = s.match(/\[([^\]]{2,24})\]/); if (sm) src = sm[1];
+      if (!S.LOG_LEVELS.includes(level)) level = 'INFO';
+      // 去重键：去掉时间戳与级别关键字，只保留错误正文，避免相同错误因时间戳不同被当成两条
+      var body = s.replace(/\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?/g, '')
+        .replace(/\b(FATAL|ERROR|WARN|WARNING|INFO|DEBUG)\b/ig, '').replace(/^[\s\[\]|:\-]+/, '').trim();
+      var dup = p.logs.find(function (l) { return (l.body || l.message) === body || l.message === s; });
+      if (dup) { dup.count = (dup.count || 1) + 1; skipped++; return; }
+      S.addLog({ time: tm ? tm[0] : '', level: level, source: src, body: body, message: s.slice(0, 500), category: level === 'ERROR' || level === 'FATAL' || level === 'WARN' ? '未分类' : '—' });
+      added++;
+    });
+    S.save();
+    S.log('解析日志 ' + added + ' 条（重复 ' + skipped + ' 条）', 'stage');
+    var r = gateText('loganalysis', '日志分析');
+    r.text = '新增 ' + added + ' 条日志（重复 ' + skipped + ' 条合并计数，累计 ' + p.logs.length + ' 条）。\n识别级别用正则匹配 ERROR/WARN/INFO/DEBUG/FATAL 关键字。\n\n' + r.text;
+    return r;
+  }
+
+  function categorizeLogs(p, payload) {
+    var cat = (payload && payload.category || '功能').trim() || '功能';
+    var errs = p.logs.filter(function (l) { return l.level === 'ERROR' || l.level === 'FATAL' || l.level === 'WARN'; });
+    var n = 0;
+    errs.forEach(function (l) { if (!l.category || l.category === '未分类') { l.category = cat; n++; } });
+    S.save();
+    var r = gateText('loganalysis', '日志分析');
+    r.text = '已将 ' + n + ' 条未分类错误归为「' + cat + '」。\n\n' + r.text;
+    return r;
+  }
+
+  // ---------------- Bug定位 ----------------
+  function addDiagnose(p, payload) {
+    var title = (payload && payload.title || '').trim();
+    if (!title) return { ok: false, kind: 'error', text: '请填写定位标题。' };
+    var d = S.addDiagnose({
+      title: title, symptom: (payload && payload.symptom || '').trim(),
+      impact: (payload && payload.impact || '').trim(),
+      rootCause: (payload && payload.rootCause || '').trim(),
+      causeType: (payload && payload.causeType || '代码逻辑').trim(),
+      solution: (payload && payload.solution || '').trim(),
+      severity: (payload && payload.severity || 'P1').trim(),
+      defect: (payload && payload.defect || '').trim()
+    });
+    S.log('登记定位记录 ' + d.code, 'stage');
+    return { ok: true, kind: 'normal', text: '已登记定位记录 ' + d.code + '。\n可在【Bug定位】数据区补充现象/根因/方案并切换状态；P0 需验证后才算闭环。' };
+  }
+
+  function deriveDiagnoses(p) {
+    var errs = p.logs.filter(function (l) { return (l.level === 'ERROR' || l.level === 'FATAL') && (!l.category || l.category === '未分类'); });
+    if (!errs.length) return { ok: false, kind: 'error', text: '没有未归类的 ERROR 日志。请先在【日志分析】导入并保留待归类错误，或手动登记定位记录。' };
+    var added = 0;
+    errs.slice(0, 10).forEach(function (l) {
+      var title = l.message.slice(0, 40);
+      if (p.diagnoses.some(function (d) { return d.title === title; })) return;
+      S.addDiagnose({ title: title, symptom: l.message, severity: l.level === 'FATAL' ? 'P0' : 'P1', status: '待定位' });
+      l.category = '功能'; added++;
+    });
+    S.save();
+    var r = gateText('buglocate', 'Bug定位');
+    r.text = '按 ' + added + ' 条高频错误派生定位草稿，并同步归类对应日志。\n请在数据区为每条补充根因与解决方案。\n\n' + r.text;
+    return r;
+  }
+
   // ---------------- 发版 / 总览 ----------------
   function releaseCheck(p) {
     var g = G.releaseGate(p);
@@ -178,6 +252,7 @@
     });
     out.push('', '发版就绪：' + (p.releaseReady ? '是 ✅' : '否 ⛔'));
     out.push('需求源 ' + p.sources.length + ' · 需求 ' + p.requirements.length + ' · 手工用例 ' + p.cases.length + ' · 接口用例 ' + p.apiCases.length + ' · 缺陷 ' + p.defects.length);
+    out.push('日志 ' + p.logs.length + ' · 定位记录 ' + p.diagnoses.length);
     return lines(out);
   }
 
@@ -213,6 +288,16 @@
       case 'defect:add':          ref = addDefect(p, payload); break;
       case 'defect:gate':         ref = gateText('defect', label); break;
 
+      case 'loganalysis:importlog': ref = parseLogText(p, payload); break;
+      case 'loganalysis:analyze':  ref = categorizeLogs(p, payload); break;
+      case 'loganalysis:gate':     ref = gateText('loganalysis', label); break;
+      case 'loganalysis:score':    ref = { ok: true, kind: 'score', text: scoreText(label, G.logScore(p)) }; break;
+
+      case 'buglocate:add':        ref = addDiagnose(p, payload); break;
+      case 'buglocate:fromlogs':   ref = deriveDiagnoses(p); break;
+      case 'buglocate:gate':       ref = gateText('buglocate', label); break;
+      case 'buglocate:score':      ref = { ok: true, kind: 'score', text: scoreText(label, G.diagnoseScore(p)) }; break;
+
       case 'release:release':     ref = releaseCheck(p); break;
       case 'release:status':      ref = { ok: true, kind: 'normal', text: statusText(p) }; break;
       default: ref = { ok: false, kind: 'error', text: '未知操作：' + moduleId + ':' + action };
@@ -245,7 +330,9 @@
       '• 自动化用例：把用例标为可自动化 → 全部标记录制 → 检查门禁 → 评分卡',
       '• 接口测试：登记接口清单 → 生成接口用例 → 设置执行状态 → 检查门禁 → 评分卡',
       '• 缺陷管理：登记缺陷 → 改级别/状态 → 检查门禁（未关闭 P0 = 0）',
-      '• 发版门禁：汇总前五模块 + 执行率 100% + 通过率 ≥80% + P0 归零'
+      '• 日志分析：导入日志文本 → 归类错误 → 关联缺陷 → 检查门禁 → 评分卡',
+      '• Bug定位：从错误日志派生或手动登记 → 补根因/方案 → 检查门禁 → 评分卡',
+      '• 发版门禁：汇总前七模块（日志/定位有数据才纳入）+ 执行率 100% + 通过率 ≥80% + P0 归零'
     ]);
   }
 
