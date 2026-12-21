@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试智能平台</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ============ 登录 ============ -->
+<div id="login" class="login-page">
+  <div class="login-bg"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span><span class="grid"></span></div>
+  <div class="login-shell">
+    <div class="login-brand">
+      <div class="lb-logo">测</div>
+      <h1>测试智能平台</h1>
+      <p class="lb-slogan">从需求到发版，一站式质量协同</p>
+      <div class="lb-features">
+        <div class="lb-feature"><span>📄</span><div><b>需求分析</b><small>文档 / 图片 / 链接导入解析</small></div></div>
+        <div class="lb-feature"><span>📝</span><div><b>用例设计与评分</b><small>手工 · 自动化 · 接口</small></div></div>
+        <div class="lb-feature"><span>🚦</span><div><b>门禁与发版</b><small>数据计算，绝不虚报通过</small></div></div>
+      </div>
+      <div class="lb-foot">TEST INTELLIGENCE PLATFORM · v4</div>
+    </div>
+    <div class="login-card">
+      <div class="lc-head">
+        <div class="lc-logo">测</div>
+        <h2>欢迎回来</h2>
+        <p>登录后进入工作台</p>
+      </div>
+      <div id="loginForm">
+        <label>账号</label>
+        <div class="input-wrap"><span class="iw-icon">👤</span><input id="loginUser" placeholder="请输入账号" autocomplete="username"></div>
+        <label>密码</label>
+        <div class="input-wrap"><span class="iw-icon">🔒</span><input id="loginPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+        <div id="loginErr" class="form-err hidden"></div>
+        <button id="btnLogin" class="btn-login">登 录</button>
+        <p class="lc-switch">还没有账号？<a href="javascript:;" id="goRegister">立即注册</a></p>
+        <div class="lc-demo">演示账号 <b>admin</b> / 密码 <b>admin123</b>（点击自动填入）</div>
+      </div>
+      <div id="registerForm" class="hidden">
+        <label>账号 <span class="hint">3-20 位字母数字</span></label>
+        <div class="input-wrap"><span class="iw-icon">👤</span><input id="regUser" placeholder="如：zhangsan" autocomplete="username"></div>
+        <label>显示名称</label>
+        <div class="input-wrap"><span class="iw-icon">✏️</span><input id="regName" placeholder="如：张三"></div>
+        <label>角色</label>
+        <select id="regRole"></select>
+        <label>密码 <span class="hint">至少 6 位</span></label>
+        <div class="input-wrap"><span class="iw-icon">🔒</span><input id="regPass" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
+        <label>确认密码</label>
+        <div class="input-wrap"><span class="iw-icon">🔒</span><input id="regPass2" type="password" placeholder="再次输入密码" autocomplete="new-password"></div>
+        <div id="regErr" class="form-err hidden"></div>
+        <button id="btnRegister" class="btn-login">注册并登录</button>
+        <p class="lc-switch">已有账号？<a href="javascript:;" id="goLogin">返回登录</a></p>
+      </div>
+      <p class="lc-note">账号数据仅保存在本机浏览器，仅供演示，不具备服务端级安全性。</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 主应用 ============ -->
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand" id="brandHome">
+      <span class="brand-mark">测</span>
+      <span class="brand-name">测试智能平台</span>
+      <span class="brand-sub">TEST INTELLIGENCE</span>
+    </div>
+    <div class="topbar-center">
+      <select id="projectSelect" class="project-select" title="切换项目"></select>
+      <button id="btnNewProject" class="btn-mini" title="新建项目">＋ 新项目</button>
+      <span id="testTypeBadge" class="type-badge" title="当前项目测试类型">🌐 Web 应用</span>
+    </div>
+    <div class="topbar-right">
+      <button id="btnExport" class="btn-mini" title="导出项目包">导出</button>
+      <button id="btnImport" class="btn-mini" title="导入项目包">导入</button>
+      <button id="btnHelp" class="btn-mini" title="使用说明">帮助</button>
+      <span class="divider"></span>
+      <div class="user-chip" id="userChip">
+        <span class="user-avatar" id="userAvatar">管</span>
+        <span class="user-meta"><b id="userName">管理员</b><small id="userRole">项目负责人</small></span>
+        <span class="user-caret">▾</span>
+        <div class="user-menu" id="userMenu">
+          <button id="btnSwitchProject">切换 / 管理项目</button>
+          <button id="btnManageMember">成员管理</button>
+          <button id="btnLogout" class="danger">退出登录</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <button id="navHome" class="nav-home">🏠 <span>工作台总览</span></button>
+      <div class="side-head"><span>功能模块</span><span id="releaseBadge" class="badge">未就绪</span></div>
+      <div id="moduleList" class="module-list"></div>
+      <div class="side-foot">
+        <div class="mini-stat"><span>需求源</span><b id="statSrc">0</b></div>
+        <div class="mini-stat"><span>需求</span><b id="statReq">0</b></div>
+        <div class="mini-stat"><span>用例</span><b id="statCase">0</b></div>
+      </div>
+    </aside>
+
+    <main class="main-pane" id="mainPane">
+      <!-- ===== 导航首页 ===== -->
+      <div id="dashboardView" class="dashboard">
+        <div class="dash-hero">
+          <div class="hero-content">
+            <div class="hero-kicker">WORKSPACE OVERVIEW</div>
+            <h1 id="heroTitle">你好，管理员 👋</h1>
+            <p id="heroSub">选择一个模块开始工作，所有产物与门禁状态都会自动汇总在这里。</p>
+            <div class="hero-actions">
+              <button id="heroNewProject" class="btn-hero">＋ 新建项目</button>
+              <button id="heroContinue" class="btn-hero ghost">继续上次模块 →</button>
+            </div>
+          </div>
+          <div class="hero-art">
+            <div class="ha-ring r1"></div><div class="ha-ring r2"></div>
+            <div class="ha-center"><span id="heroPercent">0</span><small>% 完成度</small></div>
+            <span class="ha-dot d1"></span><span class="ha-dot d2"></span><span class="ha-dot d3"></span>
+          </div>
+        </div>
+
+        <div class="dash-stats" id="dashStats"></div>
+
+        <div class="dash-section">
+          <div class="dash-section-head"><div><h2>功能模块</h2><p>点选任一模块进入工作区</p></div><span id="projectLabel" class="pill"></span></div>
+          <div id="moduleGrid" class="module-grid"></div>
+        </div>
+
+        <div class="dash-section">
+          <div class="dash-section-head"><div><h2>最近动态</h2><p>本机的操作与门禁记录</p></div></div>
+          <div id="recentOps" class="recent-ops"></div>
+        </div>
+      </div>
+
+      <!-- ===== 模块工作区 ===== -->
+      <div id="moduleView" class="hidden">
+        <div class="crumb"><button id="crumbHome">工作台</button><span>/</span><span id="crumbModule">需求分析</span></div>
+
+        <section class="source-section">
+          <div class="source-head">
+            <div class="source-title"><span class="sec-icon">📥</span><b>需求来源</b><span class="source-tip">导入文档 / 图片 / 链接，或粘贴正文</span></div>
+            <button id="btnToggleSource" class="btn-mini ghost">收起</button>
+          </div>
+          <div id="sourceBody">
+            <div id="sourceTabs" class="source-tabs"></div>
+            <div id="sourceForm" class="source-form"></div>
+            <div class="source-list-head"><span>已导入的来源</span><span id="srcCount">0</span></div>
+            <div id="sourceList" class="source-list"></div>
+          </div>
+        </section>
+
+        <div class="module-head">
+          <div class="module-head-left">
+            <div class="module-icon" id="modIcon">📄</div>
+            <div><div class="module-title" id="modTitle">需求分析</div><div class="module-desc" id="modDesc"></div></div>
+          </div>
+          <div class="module-head-right"><span id="modStatus" class="badge">pending</span></div>
+        </div>
+
+        <div id="actionBar" class="action-bar"></div>
+
+        <section class="ops-section">
+          <div class="ops-head"><span>⚡ 执行结果</span><button id="btnClearOps" class="btn-mini ghost">清空</button></div>
+          <div id="opsList" class="ops-list"></div>
+        </section>
+
+        <div id="scorePanel" class="score-panel hidden"></div>
+        <div id="dataArea" class="data-area"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 弹窗 / 提示 -->
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head"><span id="modalTitle">标题</span><button id="modalClose" class="x">×</button></div>
+    <div id="modalBody" class="modal-body"></div>
+    <div id="modalFoot" class="modal-foot"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+<input type="file" id="fileInput" accept="application/json" class="hidden">
+<input type="file" id="docInput" class="hidden" multiple>
+
+<script src="js/store.js"></script>
+<script src="js/gates.js"></script>
+<script src="js/agent.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

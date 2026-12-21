@@ -1,0 +1,392 @@
+/*
+ * store.js —— 测试智能平台 · 本地数据层
+ * 账号密码登录（本地演示级）+ 六大模块 + 需求源导入 + 项目包流转。
+ * 注意：纯前端账号体系仅用于本机演示，不具备真实服务端安全性。
+ */
+(function (global) {
+  'use strict';
+
+  var KEY = 'test_intelligence_platform_v2';
+
+  var MODULES = [
+    { id: 'requirement', name: '需求分析', icon: '📄', color: '#6366f1', desc: '导入需求源后解析、拆分模块、确认 P0 疑问', gates: 'check_parse.py / check_split.py / validate_spec.py', score: null,
+      actions: [
+        { key: 'parse', label: '解析需求源', kind: 'primary', tip: '把当前选中的需求源内容写入解析产物' },
+        { key: 'split', label: '拆分模块', kind: 'normal', tip: '登记模块与功能缩写，缩写须唯一' },
+        { key: 'p0', label: '确认 P0 疑问', kind: 'normal', tip: '逐行填写疑问，用 | 后接负责人表示已确认' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '运行本模块门禁，通过后自动派生需求清单' }
+      ] },
+    { id: 'manual', name: '手工用例', icon: '📝', color: '#0ea5e9', desc: '按需求派生用例、评审并生成评分卡（A/B/C/D）', gates: 'check_coverage.py / check_security.py / update_review.py', score: 'manual',
+      actions: [
+        { key: 'generate', label: '生成用例', kind: 'primary', tip: '按需求清单派生手工用例（已有则不重复）' },
+        { key: 'review', label: '一键评审通过', kind: 'normal', tip: '把所有未评审用例批量改为通过' },
+        { key: 'security', label: '登记安全类别', kind: 'normal', tip: '按测试类型要求覆盖安全场景' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '需求覆盖 / 安全覆盖 / 评审完成' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '45/30/15/10 四维评分与 A/B/C/D 评级' }
+      ] },
+    { id: 'automation', name: '自动化用例', icon: '🤖', color: '#8b5cf6', desc: '标记可自动化用例、录制回放并评分', gates: 'run_cases.py / apply_results.py', score: 'automation',
+      actions: [
+        { key: 'record', label: '全部标记录制', kind: 'primary', tip: '把可自动化用例标记为已录制（真实回放用 web-automation skill）' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '可自动化用例是否全部录制' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '覆盖/录制/回放/断言四维评分' }
+      ] },
+    { id: 'api', name: '接口测试', icon: '🔌', color: '#14b8a6', desc: '登记接口清单、派生接口用例、执行与评分', gates: 'check_api.py', score: 'api',
+      actions: [
+        { key: 'apilist', label: '登记接口清单', kind: 'primary', tip: '每行一个接口路径，如 /api/login' },
+        { key: 'generate', label: '生成接口用例', kind: 'normal', tip: '为每个接口派生正常+异常用例' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '接口覆盖率与通过率≥80%' },
+        { key: 'score', label: '查看评分卡', kind: 'normal', tip: '接口覆盖/执行/异常/参数四维评分' }
+      ] },
+    { id: 'defect', name: '缺陷管理', icon: '🐞', color: '#f43f5e', desc: '登记缺陷、跟踪状态、未关闭 P0 归零', gates: 'check_defects.py', score: null,
+      actions: [
+        { key: 'add', label: '登记缺陷', kind: 'primary', tip: '新增缺陷并设置级别与负责人' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '未关闭 P0 必须为 0' }
+      ] },
+    { id: 'release', name: '发版门禁', icon: '🚦', color: '#f59e0b', desc: '汇总五个模块门禁与执行率/通过率，判断能否发版', gates: 'check_execution.py + check_defects.py + ...', score: null,
+      actions: [
+        { key: 'release', label: '发版检查', kind: 'primary', tip: '汇总各模块门禁、执行率、通过率、P0' },
+        { key: 'status', label: '平台总览', kind: 'normal', tip: '查看六模块状态与各产物数量' }
+      ] }
+  ];
+
+  var ROLES = [
+    { id: 'lead', name: '项目负责人', duty: '建项目、分分工、看门禁、做发版判断', color: '#6366f1' },
+    { id: 'analyst', name: '需求分析师', duty: '需求分析模块：导入/解析/拆分/理解', color: '#8b5cf6' },
+    { id: 'designer', name: '测试设计', duty: '手工/自动化/接口用例设计与评分', color: '#0ea5e9' },
+    { id: 'executor', name: '测试执行', duty: '执行用例、回填结果、提缺陷', color: '#f97316' },
+    { id: 'dev', name: '开发', duty: '认领并修复缺陷，P0 优先', color: '#14b8a6' }
+  ];
+
+  var TEST_TYPES = [
+    { id: 'web', name: 'Web 应用', icon: '🌐', secNeed: 9 },
+    { id: 'app', name: '移动应用', icon: '📱', secNeed: 7 },
+    { id: 'desktop', name: '桌面应用', icon: '💻', secNeed: 6 },
+    { id: 'api', name: '接口服务', icon: '🔌', secNeed: 8 },
+    { id: 'data', name: '数据平台', icon: '🗄️', secNeed: 6 }
+  ];
+
+  var SOURCE_TYPES = [
+    { id: 'text', name: '粘贴文本', icon: '📋', tip: '直接粘贴需求正文，最可靠' },
+    { id: 'file', name: '上传文档', icon: '📎', tip: 'txt / md / csv / json 直接解析；docx / pdf 需在线解析或转文本' },
+    { id: 'image', name: '上传图片', icon: '🖼️', tip: '图片会预览，可尝试 OCR 识别或手动录入文字' },
+    { id: 'link', name: '网页链接', icon: '🔗', tip: '登记 URL；浏览器限制通常无法直接抓取正文，请配合粘贴' }
+  ];
+
+  var MANUAL_DIMENSIONS = [
+    { key: 'coverage', name: '需求覆盖', max: 45 },
+    { key: 'quality', name: '用例质量', max: 30 },
+    { key: 'flow', name: '三种流程覆盖', max: 15 },
+    { key: 'method', name: '方法覆盖', max: 10 }
+  ];
+  var FLOW_TYPES = ['基本流', '备选流', '异常流'];
+  var TEST_METHODS = ['等价类划分', '边界值分析', '判定表', '因果图', '场景法', '正交试验', '错误推测'];
+
+  function uid(prefix) { return (prefix || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function now() {
+    var d = new Date();
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+  function p2(n) { return n < 10 ? '0' + n : '' + n; }
+  function p3(n) { return ('00' + n).slice(-3); }
+
+  // 轻量哈希：仅避免明文存储，不是真实加密
+  function hash(str) {
+    var h = 5381, s = String(str);
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(16);
+  }
+
+  function emptyState() {
+    return {
+      version: 4, users: [], projects: [], accounts: [], currentAccountId: null,
+      currentProjectId: null, currentModuleId: 'requirement', view: 'dashboard', activity: []
+    };
+  }
+
+  function seedAccount(s) {
+    s.accounts.push({
+      id: uid('acc'), username: 'admin', password: hash('admin123'),
+      displayName: '管理员', role: 'lead', createdAt: now()
+    });
+  }
+
+  function normalize(s) {
+    s.version = 4;
+    if (!Array.isArray(s.accounts)) s.accounts = [];
+    if (!s.accounts.length && !Array.isArray(s.users)) seedAccount(s);
+    if (!s.accounts.length && Array.isArray(s.users) && s.users.length) {
+      // 旧版用户迁移为首账号，默认密码 admin123
+      s.users.forEach(function (u) {
+        s.accounts.push({ id: u.id, username: 'u' + u.id.slice(-4), password: hash('admin123'), displayName: u.name, role: u.role, createdAt: now() });
+      });
+    } else if (!s.accounts.length) seedAccount(s);
+    if (s.currentAccountId && !s.accounts.some(function (a) { return a.id === s.currentAccountId; })) s.currentAccountId = null;
+    s.users = s.accounts; // 兼容旧引用
+    if (!s.view) s.view = 'dashboard';
+
+    (s.projects || []).forEach(function (p) {
+      if (!Array.isArray(p.sources)) p.sources = [];
+      if (!p.currentSourceId) p.currentSourceId = p.sources.length ? p.sources[0].id : null;
+      if (!Array.isArray(p.ops)) p.ops = [];
+      if (!p.testType) p.testType = 'web';
+      p.artifacts = p.artifacts || {};
+      if (p.artifacts.securityCats === undefined) p.artifacts.securityCats = [];
+      if (p.artifacts.apiList === undefined) p.artifacts.apiList = '';
+      if (!Array.isArray(p.requirements)) p.requirements = [];
+      if (!Array.isArray(p.cases)) p.cases = [];
+      if (!Array.isArray(p.apiCases)) p.apiCases = [];
+      if (!Array.isArray(p.defects)) p.defects = [];
+      if (!Array.isArray(p.members)) p.members = s.accounts.map(function (a) { return a.id; });
+      p.modules = p.modules || {};
+      MODULES.forEach(function (m) {
+        if (!p.modules[m.id]) p.modules[m.id] = { status: 'pending', checks: [], detail: '', owner: null, updatedAt: '' };
+      });
+    });
+  }
+
+  function load() {
+    try {
+      var raw = global.localStorage.getItem(KEY);
+      if (!raw) { var s = emptyState(); seedAccount(s); return s; }
+      var st = JSON.parse(raw);
+      if (!st || !Array.isArray(st.projects)) { var s2 = emptyState(); seedAccount(s2); return s2; }
+      normalize(st);
+      return st;
+    } catch (e) { var s3 = emptyState(); seedAccount(s3); return s3; }
+  }
+
+  var state = load();
+
+  function save() {
+    try { global.localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { console.error('保存失败', e); }
+  }
+
+  function log(text, type) {
+    state.activity.unshift({ id: uid('act'), time: now(), text: text, type: type || 'info', projectId: state.currentProjectId });
+    if (state.activity.length > 200) state.activity.length = 200;
+    save();
+  }
+
+  // ---- 账号 ----
+  function register(username, password, displayName, role) {
+    username = String(username || '').trim();
+    password = String(password || '');
+    displayName = String(displayName || username).trim();
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return { ok: false, msg: '账号需 3-20 位字母、数字或下划线' };
+    if (password.length < 6) return { ok: false, msg: '密码至少 6 位' };
+    if (state.accounts.some(function (a) { return a.username.toLowerCase() === username.toLowerCase(); })) return { ok: false, msg: '账号已存在' };
+    var acc = { id: uid('acc'), username: username, password: hash(password), displayName: displayName || username, role: role || 'executor', createdAt: now() };
+    state.accounts.push(acc);
+    state.users = state.accounts;
+    save();
+    return { ok: true, account: acc };
+  }
+  function login(username, password) {
+    var u = String(username || '').trim().toLowerCase(), pw = hash(password || '');
+    var acc = state.accounts.find(function (a) { return a.username.toLowerCase() === u && a.password === pw; });
+    if (!acc) return { ok: false, msg: '账号或密码不正确' };
+    state.currentAccountId = acc.id;
+    state.view = 'dashboard';
+    state.currentModuleId = null;
+    save();
+    return { ok: true, account: acc };
+  }
+  function logout() { state.currentAccountId = null; state.view = 'dashboard'; state.currentModuleId = null; save(); }
+  function currentUser() { return state.accounts.find(function (a) { return a.id === state.currentAccountId; }) || null; }
+  function roleOf(user) { return ROLES.find(function (r) { return r.id === (user && user.role); }) || ROLES[0]; }
+  function userName(id) { var u = state.accounts.find(function (x) { return x.id === id; }); return u ? u.displayName : ''; }
+  function addMember(displayName, role) {
+    var base = 'u' + Date.now().toString(36).slice(-6);
+    var acc = { id: uid('acc'), username: base, password: hash('admin123'), displayName: displayName, role: role || 'executor', createdAt: now() };
+    state.accounts.push(acc); state.users = state.accounts;
+    var p = currentProject(); if (p) { p.members.push(acc.id); }
+    save();
+    return acc;
+  }
+  function removeUser(id) {
+    state.accounts = state.accounts.filter(function (a) { return a.id !== id; });
+    state.users = state.accounts;
+    state.projects.forEach(function (p) { p.members = p.members.filter(function (m) { return m !== id; }); });
+    if (state.currentAccountId === id) state.currentAccountId = null;
+    save();
+  }
+
+  // ---- 项目 ----
+  function createProject(name, abbrev, testType) {
+    var mods = {};
+    MODULES.forEach(function (m, i) {
+      mods[m.id] = { status: i === 0 ? 'active' : 'pending', checks: [], detail: '', owner: null, updatedAt: i === 0 ? now() : '' };
+    });
+    var p = {
+      id: uid('proj'), name: name, abbrev: abbrev || 'PRJ', testType: testType || 'web',
+      createdAt: now(), updatedAt: now(), owner: state.currentAccountId,
+      members: state.accounts.map(function (a) { return a.id; }),
+      modules: mods, releaseReady: false,
+      requirements: [], cases: [], apiCases: [], defects: [],
+      artifacts: { parseText: '', modules: '', p0Questions: '', securityCats: [], apiList: '' },
+      sources: [], currentSourceId: null, ops: [], blockers: []
+    };
+    state.projects.push(p);
+    state.currentProjectId = p.id;
+    state.view = 'module';
+    state.currentModuleId = 'requirement';
+    var tt = TEST_TYPES.find(function (t) { return t.id === p.testType; });
+    pushOp(p, 'system', '项目创建', true,
+      '项目「' + name + '」已创建，测试类型：' + (tt ? tt.name : p.testType) + '。\n' +
+      '请先在【需求来源】导入文档/图片/链接或粘贴需求正文，再点各模块的按钮执行。');
+    log('创建项目「' + name + '」', 'project');
+    save();
+    return p;
+  }
+  function currentProject() { return state.projects.find(function (p) { return p.id === state.currentProjectId; }) || null; }
+  function selectProject(id) {
+    if (state.projects.some(function (p) { return p.id === id; })) { state.currentProjectId = id; save(); }
+  }
+  function removeProject(id) {
+    state.projects = state.projects.filter(function (p) { return p.id !== id; });
+    if (state.currentProjectId === id) { state.currentProjectId = state.projects.length ? state.projects[0].id : null; state.view = 'dashboard'; }
+    save();
+  }
+  function setTestType(id) {
+    var p = currentProject(); if (!p) return;
+    if (TEST_TYPES.some(function (t) { return t.id === id; })) { p.testType = id; save(); }
+  }
+  function currentModule() { return MODULES.find(function (m) { return m.id === state.currentModuleId; }) || MODULES[0]; }
+  function selectModule(id) {
+    if (MODULES.some(function (m) { return m.id === id; })) { state.currentModuleId = id; state.view = 'module'; save(); }
+  }
+  function showDashboard() { state.view = 'dashboard'; save(); }
+  function moduleDef(id) { return MODULES.find(function (m) { return m.id === id; }) || MODULES[0]; }
+
+  // ---- 需求源 ----
+  function addSource(data) {
+    var p = currentProject(); if (!p) return null;
+    var s = Object.assign({ id: uid('src'), name: '未命名来源', type: 'text', url: '', content: '', fileName: '', fileSize: 0, addedAt: now(), note: '' }, data);
+    p.sources.unshift(s);
+    if (!p.currentSourceId) p.currentSourceId = s.id;
+    save(); return s;
+  }
+  function removeSource(id) {
+    var p = currentProject(); if (!p) return;
+    p.sources = p.sources.filter(function (s) { return s.id !== id; });
+    if (p.currentSourceId === id) p.currentSourceId = p.sources.length ? p.sources[0].id : null;
+    save();
+  }
+  function selectSource(id) {
+    var p = currentProject(); if (!p) return;
+    if (p.sources.some(function (s) { return s.id === id; })) { p.currentSourceId = id; save(); }
+  }
+  function currentSource() {
+    var p = currentProject(); if (!p) return null;
+    return p.sources.find(function (s) { return s.id === p.currentSourceId; }) || p.sources[0] || null;
+  }
+
+  // ---- 操作记录 ----
+  function pushOp(p, moduleId, action, ok, text) {
+    if (!p) return;
+    if (!Array.isArray(p.ops)) p.ops = [];
+    p.ops.unshift({ id: uid('op'), module: moduleId || 'system', action: action || '操作', ok: ok !== false, text: String(text || ''), time: now() });
+    if (p.ops.length > 100) p.ops.length = 100;
+    save();
+  }
+  function clearOps() { var p = currentProject(); if (p) { p.ops = []; save(); } }
+
+  function recordGate(moduleId, checks, detail) {
+    var p = currentProject();
+    if (!p) return { ok: false, reason: '没有项目' };
+    var m = p.modules[moduleId];
+    var pass = checks.every(function (c) { return Number(c.code) === 0; });
+    m.checks = checks.map(function (c) { return { script: c.script, code: Number(c.code) || 0, msg: c.msg }; });
+    m.status = pass ? 'passed' : 'blocked';
+    m.detail = detail || '';
+    m.updatedAt = now(); p.updatedAt = now();
+    save();
+    return { ok: pass };
+  }
+  function setModuleOwner(moduleId, userId) { var p = currentProject(); if (!p) return; p.modules[moduleId].owner = userId; save(); }
+  function addBlocker(moduleId, reason) {
+    var p = currentProject(); if (!p) return;
+    p.blockers.unshift({ id: uid('blk'), module: moduleId, reason: reason, status: 'open', time: now() });
+    p.modules[moduleId].status = 'blocked'; save();
+  }
+  function resolveBlocker(id) {
+    var p = currentProject(); if (!p) return;
+    var b = p.blockers.find(function (x) { return x.id === id; });
+    if (b) { b.status = 'resolved'; save(); }
+  }
+
+  // ---- 产物 CRUD ----
+  function addReq(data) {
+    var p = currentProject(); if (!p) return null;
+    var used = p.requirements.map(function (r) { return r.code; });
+    var n = p.requirements.length + 1;
+    while (used.indexOf('REQ_' + p.abbrev + '_' + p3(n)) >= 0) n++;
+    var r = Object.assign({ id: uid('req'), code: 'REQ_' + p.abbrev + '_' + p3(n), name: '', type: '功能', priority: 'P1', status: '待实现' }, data);
+    p.requirements.push(r); save(); return r;
+  }
+  function addCase(data) {
+    var p = currentProject(); if (!p) return null;
+    var c = Object.assign({
+      id: uid('tc'), code: 'TC_' + p.abbrev + '_' + p3(p.cases.length + 1),
+      req: '', title: '', pre: '', steps: '', expected: '', priority: 'P1',
+      flow: '基本流', method: '场景法', automatable: false, recorded: false,
+      review: '未评审', execution: '未执行', defect: ''
+    }, data);
+    p.cases.push(c); save(); return c;
+  }
+  function addApiCase(data) {
+    var p = currentProject(); if (!p) return null;
+    var c = Object.assign({
+      id: uid('api'), code: 'API_' + p.abbrev + '_' + p3(p.apiCases.length + 1),
+      name: '', endpoint: '', method: 'GET', headers: '', params: '', expected: '',
+      category: '正常', execution: '未执行', actual: '', defect: ''
+    }, data);
+    p.apiCases.push(c); save(); return c;
+  }
+  function addDefect(data) {
+    var p = currentProject(); if (!p) return null;
+    var d = Object.assign({
+      id: uid('def'), code: 'DEF_' + p.abbrev + '_' + p3(p.defects.length + 1),
+      title: '', severity: 'P2', status: '新建', owner: '', linkedCase: '', notes: ''
+    }, data);
+    p.defects.push(d); save(); return d;
+  }
+
+  // ---- 导入导出 ----
+  function exportBundle() {
+    return JSON.stringify({ app: 'test-intelligence-platform', version: 4, exportedAt: now(), state: state }, null, 2);
+  }
+  function importBundle(json) {
+    var obj = JSON.parse(json);
+    if (!obj || (obj.app !== 'test-intelligence-platform' && obj.app !== 'qa-web-agent') || !obj.state || !Array.isArray(obj.state.projects)) {
+      throw new Error('不是有效的测试智能平台项目包');
+    }
+    normalize(obj.state);
+    obj.state.projects.forEach(function (p) {
+      if (!state.projects.some(function (x) { return x.id === p.id; })) state.projects.push(p);
+    });
+    obj.state.accounts.forEach(function (a) {
+      if (!state.accounts.some(function (x) { return x.id === a.id; })) state.accounts.push(a);
+    });
+    state.users = state.accounts;
+    save(); return obj.state.projects.length;
+  }
+  function resetAll() { state = emptyState(); seedAccount(state); save(); }
+
+  global.Store = {
+    MODULES: MODULES, ROLES: ROLES, TEST_TYPES: TEST_TYPES, SOURCE_TYPES: SOURCE_TYPES,
+    MANUAL_DIMENSIONS: MANUAL_DIMENSIONS, FLOW_TYPES: FLOW_TYPES, TEST_METHODS: TEST_METHODS,
+    get state() { return state; },
+    save: save, log: log, now: now, uid: uid, hash: hash,
+    register: register, login: login, logout: logout, currentUser: currentUser, roleOf: roleOf, userName: userName,
+    addMember: addMember, removeUser: removeUser,
+    createProject: createProject, currentProject: currentProject, selectProject: selectProject, removeProject: removeProject,
+    setTestType: setTestType, currentModule: currentModule, selectModule: selectModule, showDashboard: showDashboard, moduleDef: moduleDef,
+    addSource: addSource, removeSource: removeSource, selectSource: selectSource, currentSource: currentSource,
+    pushOp: pushOp, clearOps: clearOps,
+    recordGate: recordGate, setModuleOwner: setModuleOwner, addBlocker: addBlocker, resolveBlocker: resolveBlocker,
+    addReq: addReq, addCase: addCase, addApiCase: addApiCase, addDefect: addDefect,
+    exportBundle: exportBundle, importBundle: importBundle, resetAll: resetAll
+  };
+})(window);
