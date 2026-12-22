@@ -31,26 +31,31 @@
     var errLogs = filter(logs, function (l) { return l.level === 'ERROR' || l.level === 'FATAL'; });
     var uncat = filter(errLogs, function (l) { return !l.category || l.category === '未分类'; });
     var verified = filter(diagnoses, function (d) { return d.status === '已验证'; });
-    var mDone = filter(mRuns, function (r) { return r.result && r.result !== '未执行'; });
-    var mPass = filter(mRuns, function (r) { return r.result === '通过'; });
-    var aDone = filter(aRuns, function (r) { return r.result && r.result !== '未执行'; });
-    var aPass = filter(aRuns, function (r) { return r.result === '通过'; });
+    // 真实执行记录排除演示数据（一键通过灌水），避免报告虚报通过率
+    var realM = filter(mRuns, function (r) { return !r.demo; });
+    var realA = filter(aRuns, function (r) { return !r.demo; });
+    var realR = filter(regs, function (r) { return !r.demo; });
+    var demoCount = n(mRuns) + n(aRuns) + n(regs) - n(realM) - n(realA) - n(realR);
+    var mDone = filter(realM, function (r) { return r.result && r.result !== '未执行'; });
+    var mPass = filter(realM, function (r) { return r.result === '通过'; });
+    var aDone = filter(realA, function (r) { return r.result && r.result !== '未执行'; });
+    var aPass = filter(realA, function (r) { return r.result === '通过'; });
     var apiDone = filter(apiCases, function (c) { return c.execution && c.execution !== '未执行'; });
     var apiPass = filter(apiCases, function (c) { return c.execution === '通过'; });
-    var rDone = filter(regs, function (r) { return r.result && r.result !== '未执行'; });
-    var rPass = filter(regs, function (r) { return r.result === '通过'; });
-    var rFail = filter(regs, function (r) { return r.result === '失败'; });
+    var rDone = filter(realR, function (r) { return r.result && r.result !== '未执行'; });
+    var rPass = filter(realR, function (r) { return r.result === '通过'; });
+    var rFail = filter(realR, function (r) { return r.result === '失败'; });
     return {
       requirements: n(reqs), cases: n(cases), apiCases: n(apiCases),
       reviewed: n(reviewed), autos: n(autos), recorded: n(recorded),
       defects: n(defects), p0: n(p0), p0open: n(p0open), openDef: n(openDef),
       logs: n(logs), errLogs: n(errLogs), uncat: n(uncat),
       diagnoses: n(diagnoses), verified: n(verified),
-      manualRuns: n(mRuns), autoRuns: n(aRuns), regressions: n(regs),
-      mDone: n(mDone), mPass: n(mPass), mRate: rate(n(mPass), n(mRuns)), mExecRate: rate(n(mDone), n(mRuns)),
-      aDone: n(aDone), aPass: n(aPass), aRate: rate(n(aPass), n(aRuns)), aExecRate: rate(n(aDone), n(aRuns)),
+      manualRuns: n(mRuns), autoRuns: n(aRuns), regressions: n(regs), demoCount: demoCount,
+      mDone: n(mDone), mPass: n(mPass), mRate: rate(n(mPass), n(realM)), mExecRate: rate(n(mDone), n(realM)),
+      aDone: n(aDone), aPass: n(aPass), aRate: rate(n(aPass), n(realA)), aExecRate: rate(n(aDone), n(realA)),
       apiDone: n(apiDone), apiPass: n(apiPass), apiRate: rate(n(apiPass), n(apiCases)),
-      rDone: n(rDone), rPass: n(rPass), rRate: rate(n(rPass), n(regs)), rFail: n(rFail),
+      rDone: n(rDone), rPass: n(rPass), rRate: rate(n(rPass), n(realR)), rFail: n(rFail),
       reviewRate: rate(n(reviewed), n(cases)), recordRate: rate(n(recorded), n(autos))
     };
   }

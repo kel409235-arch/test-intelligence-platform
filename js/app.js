@@ -363,15 +363,21 @@
       modal('确认 P0 疑问', [{ k: 'text', l: '每行一条，用 | 后接负责人表示已确认；留空表示无疑问', v: p.artifacts.p0Questions || '', ta: true }], function (d) { doRun(mid, key, label, d); }); return;
     } else if (key === 'security') {
       var tt = S.TEST_TYPES.find(function (t) { return t.id === p.testType; }) || S.TEST_TYPES[0];
-      modal('登记安全场景类别 · ' + tt.name + '（需 ' + tt.secNeed + ' 类）', [{ k: 'text', l: '每行一类', v: (p.artifacts.securityCats || G.SEC_CATS.slice(0, tt.secNeed)).join('\n'), ta: true }], function (d) {
-        doRun(mid, key, label, { cats: d.text.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) });
-      }); return;
+      modal('生成真实安全用例 · ' + tt.name + '（需 ' + tt.secNeed + ' 类）',
+        [{ k: 'text', l: '安全类别（每行一类，留空取默认前 N 类）；将生成带可复现步骤/预期的用例', v: G.SEC_CATS.slice(0, tt.secNeed).join('\n'), ta: true }],
+        function (d) {
+          doRun(mid, key, label, { cats: d.text.split('\n').map(function (x) { return x.trim(); }).filter(Boolean) });
+        }); return;
     } else if (key === 'apilist') {
       modal('登记接口清单', [{ k: 'text', l: '每行一个接口路径', v: p.artifacts.apiList || '/api/login\n/api/order', ta: true }], function (d) { doRun(mid, key, label, d); }); return;
     } else if (key === 'add' && mid === 'defect') {
       modal('登记缺陷', [
         { k: 'title', l: '缺陷标题', v: '' },
-        { k: 'severity', l: '严重级别', v: 'P1', opts: ['P0', 'P1', 'P2'] },
+        { k: 'severity', l: '严重级别', v: 'P1', opts: S.DEFECT_SEVERITY },
+        { k: 'env', l: '测试环境', v: '', ta: true },
+        { k: 'steps', l: '复现步骤', v: '', ta: true },
+        { k: 'expected', l: '预期结果', v: '', ta: true },
+        { k: 'actual', l: '实际结果', v: '', ta: true },
         { k: 'owner', l: '负责人', v: '' }
       ], function (d) { doRun(mid, key, label, d); }); return;
     } else if (key === 'importlog') {
@@ -386,7 +392,7 @@
         { k: 'rootCause', l: '根因分析', v: '', ta: true },
         { k: 'causeType', l: '根因类型', v: '代码逻辑', opts: S.DIAGNOSE_CAUSES },
         { k: 'solution', l: '解决方案', v: '', ta: true },
-        { k: 'severity', l: '严重级别', v: 'P1', opts: ['P0', 'P1', 'P2'] },
+        { k: 'severity', l: '严重级别', v: 'P1', opts: S.DEFECT_SEVERITY },
         { k: 'defect', l: '关联缺陷编号', v: '' }
       ], function (d) { doRun(mid, key, label, d); }); return;
     }
@@ -496,12 +502,17 @@
       { k: 'expected', l: '预期结果', v: c ? c.expected : '', ta: true },
       { k: 'flow', l: '流程类型', v: c ? c.flow : '基本流', opts: S.FLOW_TYPES },
       { k: 'method', l: '测试方法', v: c ? c.method : '场景法', opts: S.TEST_METHODS },
-      { k: 'priority', l: '优先级', v: c ? c.priority : 'P1', opts: ['P0', 'P1', 'P2'] },
+      { k: 'priority', l: '优先级', v: c ? c.priority : 'P1', opts: S.DEFECT_SEVERITY },
       { k: 'review', l: '评审结论', v: c ? c.review : '未评审', opts: ['未评审', '通过', '需人工确认', '不合理'] },
-      { k: 'execution', l: '执行状态', v: c ? c.execution : '未执行', opts: ['未执行', '通过', '失败', '阻塞'] },
+      { k: 'category', l: '用例类别', v: c ? c.category : '正常', opts: ['正常', '异常', '安全'] },
+      { k: 'securityCat', l: '安全类别(安全用例必填)', v: c ? c.securityCat || '' : '', opts: [''].concat(G.SEC_CATS) },
       { k: 'defect', l: '关联缺陷', v: c ? c.defect : '' },
       { k: 'automatable', l: '可自动化', v: c && c.automatable ? '是' : '否', opts: ['是', '否'] }
-    ], function (d) { d.automatable = d.automatable === '是'; if (c) Object.assign(c, d); else S.addCase(d); refreshAll(); toast(c ? '已保存' : '已新增用例'); });
+    ], function (d) {
+      d.automatable = d.automatable === '是';
+      delete d.execution; // P0-1：执行状态不再由用例编辑写入，唯一真相源是执行模块
+      if (c) Object.assign(c, d); else S.addCase(d); refreshAll(); toast(c ? '已保存' : '已新增用例');
+    });
   }
 
   function renderManualExec(box, p) {
@@ -516,6 +527,7 @@
       var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : r.result === '阻塞' ? 'p1' : 'pending';
       html += '<div class="item"><div class="code">' + esc(r.code) + ' · ' + esc(r.caseCode || '-') + '</div><div class="title">' + esc(r.caseTitle || '（未关联用例）') + '</div>' +
         '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        (r.demo ? '<span class="pill pending" title="一键通过生成的演示数据，不计入门禁">演示</span>' : '') +
         (r.build ? '<span>版本 ' + esc(r.build) + '</span>' : '') +
         (r.defect ? '<span class="pill active">' + esc(r.defect) + '</span>' : '') +
         (r.time ? '<span>' + esc(r.time) + '</span>' : '') +
@@ -539,6 +551,7 @@
       { k: 'defect', l: '关联缺陷编号', v: r ? r.defect : '' },
       { k: 'note', l: '备注', v: r ? r.note : '', ta: true }
     ], function (d) {
+      d.demo = false; // 真实回填清除演示标记，计入正式门禁
       if (r) { d.time = S.now(); Object.assign(r, d); }
       else { d.time = S.now(); S.addManualRun(d); }
       refreshAll(); toast(r ? '已保存' : '已新增');
@@ -552,18 +565,15 @@
     autos.forEach(function (c) {
       html += '<div class="item"><div class="code">' + esc(c.code) + '</div><div class="title">' + esc(c.title) + '</div>' +
         '<div class="meta"><span class="pill ' + (c.recorded ? 'passed' : 'pending') + '">' + (c.recorded ? '已录制' : '未录制') + '</span>' +
-        '<span class="pill ' + (c.execution === '通过' ? 'passed' : 'pending') + '">' + esc(c.execution) + '</span>' +
         (c.expected ? '<span class="pill p2">有断言</span>' : '<span class="pill blocked">无断言</span>') +
         '<span style="flex:1"></span><button class="mini-btn" data-rec="' + c.id + '">' + (c.recorded ? '取消录制' : '标记录制') + '</button>' +
-        '<button class="mini-btn" data-autoexec="' + c.id + '">设置执行</button></div></div>';
+        '<button class="mini-btn" data-goexec="' + c.id + '">去回填执行</button></div></div>';
     });
     box.innerHTML = html;
     $('goManual').onclick = function () { S.selectModule('manual'); refreshAll(); };
     box.querySelectorAll('[data-rec]').forEach(function (b) { b.onclick = function () { var c = p.cases.find(function (x) { return x.id === b.dataset.rec; }); c.recorded = !c.recorded; S.save(); refreshAll(); }; });
-    box.querySelectorAll('[data-autoexec]').forEach(function (b) { b.onclick = function () {
-      var c = p.cases.find(function (x) { return x.id === b.dataset.autoexec; });
-      modal('设置执行状态 · ' + c.code, [{ k: 'execution', l: '执行状态', v: c.execution, opts: ['未执行', '通过', '失败', '阻塞'] }], function (d) { c.execution = d.execution; S.save(); refreshAll(); });
-    }; });
+    // P0-1：执行结果只能在【自动化执行】模块回填，用例编辑不再提供执行状态入口
+    box.querySelectorAll('[data-goexec]').forEach(function (b) { b.onclick = function () { S.selectModule('autoexec'); refreshAll(); }; });
   }
 
   function renderAutoExec(box, p) {
@@ -578,6 +588,7 @@
       var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : r.result === '阻塞' ? 'p1' : 'pending';
       html += '<div class="item"><div class="code">' + esc(r.code) + ' · ' + esc(r.caseCode || '-') + '</div><div class="title">' + esc(r.caseTitle || '（未关联用例）') + '</div>' +
         '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        (r.demo ? '<span class="pill pending" title="一键通过生成的演示数据，不计入门禁">演示</span>' : '') +
         (r.assertion ? '<span class="pill p2">有断言</span>' : '<span class="pill pending">无断言</span>') +
         (r.duration ? '<span>' + esc(r.duration) + '</span>' : '') +
         (r.defect ? '<span class="pill active">' + esc(r.defect) + '</span>' : '') +
@@ -602,6 +613,7 @@
       { k: 'defect', l: '关联缺陷编号', v: r ? r.defect : '' },
       { k: 'log', l: '执行日志', v: r ? r.log : '', ta: true }
     ], function (d) {
+      d.demo = false; // 真实回填清除演示标记
       if (r) { d.time = S.now(); Object.assign(r, d); }
       else { d.time = S.now(); S.addAutoRun(d); }
       refreshAll(); toast(r ? '已保存' : '已新增');
@@ -643,10 +655,14 @@
   function renderDefect(box, p) {
     var html = '<div class="data-head"><h3>缺陷库 (' + p.defects.length + ')</h3><button class="mini-btn" id="addDef">＋ 新增</button></div>';
     if (!p.defects.length) html += '<div class="empty"><span class="big">🐞</span>点「登记缺陷」，或手动新增</div>';
+    var slaBreach = G.p0SlaBreach(p).map(function (d) { return d.id; });
     p.defects.forEach(function (d) {
-      html += '<div class="item"><div class="code">' + esc(d.code) + '</div><div class="title">' + esc(d.title) + '</div>' +
+      var reproOk = !!(d.env && d.steps && d.expected && d.actual);
+      html += '<div class="item"><div class="code">' + esc(d.code) + ' · ' + esc(d.createdAt || '') + '</div><div class="title">' + esc(d.title) + '</div>' +
         '<div class="meta"><span class="pill ' + d.severity.toLowerCase() + '">' + esc(d.severity) + '</span>' +
         '<span class="pill ' + (d.status === '关闭' ? 'passed' : 'blocked') + '">' + esc(d.status) + '</span>' +
+        '<span class="pill ' + (reproOk ? 'passed' : 'blocked') + '">' + (reproOk ? '复现完整' : '缺复现信息') + '</span>' +
+        (slaBreach.indexOf(d.id) >= 0 ? '<span class="pill blocked">SLA超24h</span>' : '') +
         '<span>' + esc(d.owner) + '</span><span style="flex:1"></span>' +
         '<button class="mini-btn" data-editdef="' + d.id + '">编辑</button><button class="mini-btn danger" data-deldef="' + d.id + '">删</button></div></div>';
     });
@@ -659,11 +675,20 @@
     var p = S.currentProject(), d = id ? p.defects.find(function (x) { return x.id === id; }) : null;
     modal(d ? '编辑缺陷 ' + d.code : '新增缺陷', [
       { k: 'title', l: '缺陷标题', v: d ? d.title : '' },
-      { k: 'severity', l: '严重级别', v: d ? d.severity : 'P1', opts: ['P0', 'P1', 'P2'] },
-      { k: 'status', l: '状态', v: d ? d.status : '新建', opts: ['新建', '处理中', '待验证', '关闭'] },
+      { k: 'severity', l: '严重级别', v: d ? d.severity : 'P1', opts: S.DEFECT_SEVERITY },
+      { k: 'status', l: '状态', v: d ? d.status : '新建', opts: S.DEFECT_STATUS },
       { k: 'owner', l: '负责人', v: d ? d.owner : '' },
+      { k: 'env', l: '测试环境', v: d ? d.env : '', ta: true },
+      { k: 'precondition', l: '前置条件', v: d ? d.precondition : '', ta: true },
+      { k: 'steps', l: '复现步骤', v: d ? d.steps : '', ta: true },
+      { k: 'expected', l: '预期结果', v: d ? d.expected : '', ta: true },
+      { k: 'actual', l: '实际结果', v: d ? d.actual : '', ta: true },
       { k: 'notes', l: '备注', v: d ? d.notes : '', ta: true }
-    ], function (data) { if (d) Object.assign(d, data); else S.addDefect(data); refreshAll(); toast(d ? '已保存' : '已新增'); });
+    ], function (data) {
+      if (d) Object.assign(d, data);
+      else S.addDefect(data);
+      refreshAll(); toast(d ? '已保存' : '已新增');
+    });
   }
 
   function renderLog(box, p) {
@@ -751,6 +776,7 @@
       var cls = r.result === '通过' ? 'passed' : r.result === '失败' ? 'blocked' : 'pending';
       html += '<div class="item"><div class="code">' + esc(r.code) + (r.defect ? ' · ' + esc(r.defect) : '') + '</div><div class="title">' + esc(r.title || '（未命名回归）') + '</div>' +
         '<div class="meta"><span class="pill ' + cls + '">' + esc(r.result) + '</span>' +
+        (r.demo ? '<span class="pill pending" title="一键通过生成的演示数据，不计入门禁">演示</span>' : '') +
         '<span class="pill p2">' + esc(r.scope || '缺陷复测') + '</span>' +
         (r.build ? '<span>版本 ' + esc(r.build) + '</span>' : '') +
         (r.executor ? '<span>' + esc(r.executor) + '</span>' : '') +
@@ -775,6 +801,7 @@
       { k: 'executor', l: '验证人', v: r ? r.executor : '' },
       { k: 'note', l: '备注', v: r ? r.note : '', ta: true }
     ], function (d) {
+      d.demo = false; // 真实回填清除演示标记
       if (r) { d.time = S.now(); Object.assign(r, d); }
       else { d.time = S.now(); S.addRegression(d); }
       refreshAll(); toast(r ? '已保存' : '已新增');

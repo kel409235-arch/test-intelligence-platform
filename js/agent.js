@@ -30,6 +30,30 @@
     return lines(out);
   }
 
+  // P0-2：按需求派生 AAA 可复现用例（Arrange/Act/Assert），杜绝"按需求操作/结果与需求一致"套话
+  function deriveAAA(r) {
+    var name = String(r.name || '该功能').trim();
+    var code = r.code || '';
+    var isApi = /接口|API|查询|提交|返回/.test(name);
+    var isData = /数据|统计|报表|导出|同步/.test(name);
+    var pre = '【Arrange】\n' +
+      '1. 测试环境已部署 ' + code + ' 对应版本，服务/页面可正常访问\n' +
+      '2. 已用具备「' + name + '」权限的测试账号登录，会话有效\n' +
+      '3. 已准备「' + name + '」所需的基础数据（含至少 1 条正常数据与 1 条边界/异常数据）';
+    var steps = '【Act】\n' +
+      '1. 进入「' + name + '」功能页面/入口，确认页面加载完成（' + (isApi ? '或调用对应接口' : '无 JS 报错') + '）\n' +
+      (isData
+        ? '2. 按「' + name + '」业务规则录入/筛选测试数据，触发数据处理\n3. 提交并等待处理完成，记录处理耗时\n4. 打开结果页/导出文件核对处理产物'
+        : isApi
+          ? '2. 构造合法请求参数，调用「' + name + '」接口，记录响应状态码与响应体\n3. 构造非法/边界参数再次调用，记录响应\n4. 检查服务端日志有无异常堆栈'
+          : '2. 在「' + name + '」界面执行一次完整主流程操作（新增/编辑/查询/提交按实际业务选择）\n3. 提交后刷新页面/重新进入，确认数据落库\n4. 执行一次边界值或异常输入操作，观察系统反应');
+    var expected = '【Assert】\n' +
+      '1. 主流程操作成功，页面/接口返回符合「' + name + '」的需求定义，数据正确落库且刷新后仍在\n' +
+      '2. 边界/异常输入被正确校验，给出明确提示，不产生脏数据、不崩溃\n' +
+      '3. ' + (isApi ? '接口返回码正确、响应字段齐全；' : '') + '无未捕获异常，控制台/服务端日志无 ERROR 级别报错';
+    return { pre: pre, steps: steps, expected: expected };
+  }
+
   function deriveRequirements(p, out) {
     if (p.requirements.length || !p.artifacts.modules) return;
     var added = 0;
@@ -83,8 +107,9 @@
     var added = 0;
     p.requirements.forEach(function (r) {
       if (!p.cases.some(function (c) { return c.req === r.code; })) {
-        S.addCase({ req: r.code, title: '验证 ' + r.name, pre: '已登录，具备相应权限',
-          steps: '1. 进入功能页\n2. 按需求操作\n3. 提交', expected: '结果与需求一致',
+        var aa = deriveAAA(r);
+        S.addCase({ req: r.code, title: '验证 ' + r.name, pre: aa.pre,
+          steps: aa.steps, expected: aa.expected,
           priority: r.priority, automatable: true, flow: '基本流', method: '场景法' });
         added++;
       }
@@ -105,12 +130,33 @@
     return r;
   }
 
+  // P0-4：不再"登记类别名"，而是按类别生成带真实步骤/预期的安全用例
   function setSecurity(p, payload) {
-    var cats = (payload && payload.cats) || G.SEC_CATS;
-    p.artifacts.securityCats = cats.slice();
+    var tt = S.TEST_TYPES.find(function (t) { return t.id === p.testType; }) || S.TEST_TYPES[0];
+    var need = tt.secNeed;
+    var wanted = (payload && payload.cats && payload.cats.length) ? payload.cats.slice(0, need) : G.SEC_CATS.slice(0, need);
+    var added = 0, skipped = 0;
+    wanted.forEach(function (cat) {
+      var tpl = G.SEC_CASE_TEMPLATES[cat];
+      if (!tpl) return;
+      var exist = p.cases.some(function (c) { return c.category === '安全' && c.securityCat === cat; });
+      if (exist) { skipped++; return; }
+      S.addCase({
+        title: '安全测试 · ' + cat,
+        req: '',
+        pre: '【Arrange】\n1. 测试环境已部署待测版本，安全测试工具（代理抓包/浏览器）已就绪\n2. 已准备普通权限与高权限两个测试账号\n3. 已获得目标功能的授权测试范围',
+        steps: tpl.steps,
+        expected: tpl.expected,
+        priority: 'P1', flow: '异常流', method: '错误推测',
+        category: '安全', securityCat: cat,
+        automatable: false, review: '未评审'
+      });
+      added++;
+    });
     S.save();
     var r = gateText('manual', '手工用例');
-    r.text = '已登记 ' + cats.length + ' 类安全场景。\n\n' + r.text;
+    r.text = '按「' + tt.name + '」要求生成 ' + added + ' 条真实安全用例（' + skipped + ' 类已存在跳过）。\n' +
+      '每类含可复现攻击步骤与校验预期；仅登记类别名不再计入安全覆盖。\n请在数据区逐条评审安全用例后重新检查门禁。\n\n' + r.text;
     return r;
   }
 
@@ -153,9 +199,19 @@
   function addDefect(p, payload) {
     var title = (payload && payload.title || '').trim();
     if (!title) return { ok: false, kind: 'error', text: '请填写缺陷标题。' };
-    var d = S.addDefect({ title: title, severity: (payload && payload.severity) || 'P1', owner: (payload && payload.owner) || '' });
+    var d = S.addDefect({
+      title: title, severity: (payload && payload.severity) || 'P1',
+      owner: (payload && payload.owner) || '',
+      env: (payload && payload.env || '').trim(),
+      precondition: (payload && payload.precondition || '').trim(),
+      steps: (payload && payload.steps || '').trim(),
+      expected: (payload && payload.expected || '').trim(),
+      actual: (payload && payload.actual || '').trim()
+    });
     S.log('登记缺陷 ' + d.code, 'defect');
-    return { ok: true, kind: 'normal', text: '已登记缺陷 ' + d.code + '（' + d.severity + '）。\n可在【缺陷管理】数据区改级别与状态；未关闭 P0 会阻断发版。' };
+    return { ok: true, kind: 'normal', text: '已登记缺陷 ' + d.code + '（' + d.severity + '）。\n' +
+      '请在【缺陷管理】数据区补全环境/复现步骤/预期/实际结果（门禁要求），并设置级别与状态；\n' +
+      '未关闭 P0 阻断发版，且 P0 须在 24 小时内关闭（SLA）。' };
   }
 
   // ---------------- 日志分析 ----------------
@@ -250,10 +306,11 @@
   function passAllManualRuns(p) {
     if (!p.manualRuns.length) return { ok: false, kind: 'error', text: '还没有执行任务，请先点「生成执行任务」。' };
     var n = 0;
-    p.manualRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    p.manualRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); r.demo = true; n++; } });
     S.save();
     var r = gateText('manualexec', '手工执行');
-    r.text = '已将 ' + n + ' 条未执行任务标记为通过。\n\n' + r.text;
+    r.text = '已将 ' + n + ' 条未执行任务标记为通过（演示标记，不计入门禁/评分）。\n' +
+      '要计入真实门禁，请在数据区逐条回填实际执行结果。\n\n' + r.text;
     return r;
   }
 
@@ -280,10 +337,11 @@
   function passAllAutoRuns(p) {
     if (!p.autoRuns.length) return { ok: false, kind: 'error', text: '还没有回放任务，请先点「生成执行任务」。' };
     var n = 0;
-    p.autoRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    p.autoRuns.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); r.demo = true; n++; } });
     S.save();
     var r = gateText('autoexec', '自动化执行');
-    r.text = '已将 ' + n + ' 条回放任务标记为通过。\n\n' + r.text;
+    r.text = '已将 ' + n + ' 条回放任务标记为通过（演示标记，不计入门禁/评分）。\n' +
+      '要计入真实门禁，请在数据区逐条回填真实回放结果/断言。\n\n' + r.text;
     return r;
   }
 
@@ -306,10 +364,11 @@
   function passAllRegressions(p) {
     if (!p.regressions.length) return { ok: false, kind: 'error', text: '还没有回归任务，请先点「生成回归任务」。' };
     var n = 0;
-    p.regressions.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); n++; } });
+    p.regressions.forEach(function (r) { if (r.result === '未执行') { r.result = '通过'; r.time = S.now(); r.demo = true; n++; } });
     S.save();
     var r = gateText('regression', '回归验证');
-    r.text = '已将 ' + n + ' 条回归任务标记为通过。\n\n' + r.text;
+    r.text = '已将 ' + n + ' 条回归任务标记为通过（演示标记，不计入门禁/评分）。\n' +
+      '要计入真实门禁，请在数据区逐条回填真实回归结果。\n\n' + r.text;
     return r;
   }
 
@@ -469,12 +528,12 @@
       '3. 每个模块的「检查门禁」由数据计算通过与否；多个模块有 100 分评分卡。',
       '',
       '• 需求分析：解析需求源 → 拆分模块 → 确认 P0 → 检查门禁（通过后派生需求清单）',
-      '• 手工用例：生成用例 → 一键评审 → 登记安全类别 → 检查门禁 → 评分卡',
-      '• 手工执行：生成执行任务 → 回填结果/全部通过 → 检查门禁 → 评分卡',
+      '• 手工用例：生成用例（AAA 可复现）→ 一键评审 → 生成真实安全用例 → 检查门禁 → 评分卡',
+      '• 手工执行：生成执行任务 → 逐条回填真实结果（一键通过仅演示、不计门禁）→ 检查门禁 → 评分卡',
       '• 自动化用例：把用例标为可自动化 → 全部标记录制 → 检查门禁 → 评分卡',
-      '• 自动化执行：生成回放任务 → 回填结果/断言 → 检查门禁 → 评分卡',
+      '• 自动化执行：生成回放任务 → 回填真实结果/断言（一键通过仅演示）→ 检查门禁 → 评分卡',
       '• 接口测试：登记接口清单 → 生成接口用例 → 设置执行状态 → 检查门禁 → 评分卡',
-      '• 缺陷管理：登记缺陷 → 改级别/状态 → 检查门禁（未关闭 P0 = 0）',
+      '• 缺陷管理：登记缺陷（环境/复现步骤/预期/实际）→ 改级别 P0-P4/状态 → 检查门禁（未关闭 P0=0、P0 24h SLA）',
       '• 日志分析：导入日志文本 → 归类错误 → 关联缺陷 → 检查门禁 → 评分卡',
       '• Bug定位：从错误日志派生或手动登记 → 补根因/方案 → 检查门禁 → 评分卡',
       '• 回归验证：从已关闭缺陷派生 → 回填回归结果/范围 → 检查门禁 → 评分卡',

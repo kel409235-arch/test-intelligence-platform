@@ -10,6 +10,38 @@
 
   var SEC_CATS = ['SQL注入', 'XSS', 'CSRF', '越权访问', '认证绕过', '文件上传', '敏感信息', '接口滥用', '会话安全', '参数篡改'];
 
+  // 每类安全场景的真实用例模板（步骤/预期必须是可执行的，而非仅登记类别名）
+  var SEC_CASE_TEMPLATES = {
+    'SQL注入': { steps: '1. 在登录/查询入参填入 \' OR \'1\'=\'1 --\n2. 提交请求\n3. 观察返回与后端日志', expected: '参数被参数化过滤，不返回非授权数据，无数据库语法错误日志' },
+    'XSS': { steps: '1. 在输入框填入 <script>alert(1)</script>\n2. 提交并在列表/详情页查看渲染\n3. 刷新后再次查看', expected: '脚本被转义为纯文本，不弹窗，存储后再次渲染仍不执行' },
+    'CSRF': { steps: '1. 登录态下抓取一个写操作请求\n2. 在第三方页面伪造该请求并携带浏览器自动 Cookie 发起\n3. 检查服务端状态是否变更', expected: '请求因缺少有效 CSRF Token 被拒绝（403），服务端状态未变更' },
+    '越权访问': { steps: '1. 用低权限账号 A 登录\n2. 直接请求仅账号 B 可见的资源 ID / 管理端接口\n3. 观察返回', expected: '返回 403/404，不泄露 B 的数据，审计日志记录越权尝试' },
+    '认证绕过': { steps: '1. 清除会话 Cookie 与 Token\n2. 直接访问需登录页面与接口\n3. 尝试伪造/重放过期 Token', expected: '全部跳转登录或返回 401，过期/伪造 Token 被拒' },
+    '文件上传': { steps: '1. 上传改名为 .jpg 的 .jsp/.php 木马内容\n2. 上传超大文件与空文件\n3. 访问上传后的文件 URL', expected: '按白名单校验真实文件类型并拒绝，文件不可执行，大小超限被拦' },
+    '敏感信息': { steps: '1. 检查页面源码、接口响应、错误堆栈、日志\n2. 检查密码/身份证/手机号是否明文回显\n3. 检查备份文件与 .git 是否可访问', expected: '敏感字段脱敏展示，错误信息不暴露堆栈，无敏感文件泄露' },
+    '接口滥用': { steps: '1. 对写接口短时间内高频调用\n2. 绕过前端直接构造批量请求\n3. 调用未鉴权的内部接口', expected: '触发限流/验证码，服务端参数校验生效，内部接口鉴权拦截' },
+    '会话安全': { steps: '1. 登录后登出，再用旧会话请求接口\n2. 检查 Cookie 的 HttpOnly/Secure/SameSite 属性\n3. 长时间不操作后再访问', expected: '登出后会话立即失效，Cookie 属性齐全，超时自动登出' },
+    '参数篡改': { steps: '1. 抓包修改金额、用户ID、订单状态等关键参数\n2. 重放请求\n3. 检查服务端是否采信前端参数', expected: '服务端二次校验并拒绝非法值，不产生越权或金额异常' }
+  };
+
+  // 判断用例是否"可执行"：必须有非空步骤与预期，且不是占位套话
+  function isExecutable(c) {
+    var s = (c.steps || '').trim(), e = (c.expected || '').trim();
+    if (!s || !e) return false;
+    if (/结果与需求一致|按需求操作|进入功能页/.test(s + e)) return false;
+    return s.length >= 6 && e.length >= 6;
+  }
+
+  // P0 缺陷 SLA：创建超过 24 小时仍未关闭即违约
+  function p0SlaBreach(p) {
+    var now = Date.now();
+    return (p.defects || []).filter(function (d) {
+      if (d.severity !== 'P0' || d.status === '关闭') return false;
+      var t = Date.parse(String(d.createdAt || '').replace(' ', 'T'));
+      return !isNaN(t) && (now - t) > 24 * 3600 * 1000;
+    });
+  }
+
   // ========== 模块门禁 ==========
 
   // 需求分析（阶段①②③）
@@ -53,11 +85,21 @@
       if (covered.length < reqs.length) out.push(fail('check_coverage.py', '需求覆盖 ' + covered.length + '/' + reqs.length));
       else out.push(ok('check_coverage.py', '需求覆盖 ' + covered.length + '/' + reqs.length));
     }
-    var cats = p.artifacts && p.artifacts.securityCats || [];
+    // P0-4：安全覆盖只认真实用例（category='安全' 且步骤/预期可执行且是可识别类别），不再认"登记类别名"
     var tt = S.TEST_TYPES.find(function (t) { return t.id === p.testType; }) || S.TEST_TYPES[0];
     var need = tt.secNeed;
-    if (cats.length >= need) out.push(ok('check_security.py', '安全用例覆盖 ' + cats.length + '/' + SEC_CATS.length + ' 类（' + tt.name + '需 ' + need + ' 类）'));
-    else out.push(fail('check_security.py', '安全用例覆盖 ' + cats.length + '/' + SEC_CATS.length + '（' + tt.name + '至少 ' + need + ' 类）'));
+    var secCases = cases.filter(function (c) {
+      return c.category === '安全' && SEC_CATS.indexOf(c.securityCat) >= 0 && isExecutable(c);
+    });
+    var secCovered = Array.from(new Set(secCases.map(function (c) { return c.securityCat; })));
+    if (secCovered.length >= need) out.push(ok('check_security.py', '真实安全用例覆盖 ' + secCovered.length + '/' + SEC_CATS.length + ' 类（' + tt.name + '需 ' + need + ' 类）'));
+    else out.push(fail('check_security.py', '真实安全用例覆盖 ' + secCovered.length + '/' + need + '（' + tt.name + '至少 ' + need + ' 类可复现步骤/预期的安全用例；仅登记类别名不算）'));
+
+    // P0-2：用例必须 AAA 可复现——禁止"进入功能页/按需求操作/结果与需求一致"套话
+    var placeholder = cases.filter(function (c) { return !isExecutable(c); });
+    if (!cases.length) out.push(fail('check_case_quality.py', '没有用例'));
+    else if (placeholder.length) out.push(fail('check_case_quality.py', placeholder.length + '/' + cases.length + ' 条用例步骤/预期不可复现（占位套话或为空），请按 AAA 补全'));
+    else out.push(ok('check_case_quality.py', '全部 ' + cases.length + ' 条用例有可复现步骤与预期'));
 
     if (!cases.length) out.push(fail('update_review.py', '没有用例可评审'));
     else {
@@ -108,9 +150,25 @@
 
   // 缺陷管理
   function defectChecks(p) {
-    var p0 = (p.defects || []).filter(function (d) { return d.severity === 'P0' && d.status !== '关闭'; });
-    if (p0.length) return [fail('check_defects.py', '未关闭 P0 缺陷 ' + p0.length + ' 个')];
-    return [ok('check_defects.py', '未关闭 P0 = 0')];
+    var out = [], defects = p.defects || [];
+    var p0 = defects.filter(function (d) { return d.severity === 'P0' && d.status !== '关闭'; });
+    if (p0.length) out.push(fail('check_defects.py', '未关闭 P0 缺陷 ' + p0.length + ' 个'));
+    else out.push(ok('check_defects.py', '未关闭 P0 = 0'));
+
+    // 每条缺陷必须有可复现信息（环境/步骤/预期/实际），否则开发无法修
+    var incomplete = defects.filter(function (d) {
+      return !(d.env && d.env.trim()) || !(d.steps && d.steps.trim()) ||
+             !(d.expected && d.expected.trim()) || !(d.actual && d.actual.trim());
+    });
+    if (!defects.length) out.push(ok('check_defect_quality.py', '暂无缺陷'));
+    else if (incomplete.length) out.push(fail('check_defect_quality.py', incomplete.length + '/' + defects.length + ' 条缺陷缺环境/复现步骤/预期或实际结果'));
+    else out.push(ok('check_defect_quality.py', '全部 ' + defects.length + ' 条缺陷含完整复现信息'));
+
+    // P0 SLA：24 小时内必须关闭
+    var breach = p0SlaBreach(p);
+    if (breach.length) out.push(fail('check_defect_sla.py', breach.length + ' 个 P0 超过 24 小时未关闭（SLA 违约）'));
+    else out.push(ok('check_defect_sla.py', 'P0 24 小时 SLA 无违约'));
+    return out;
   }
 
   // 日志分析
@@ -149,27 +207,35 @@
     return out;
   }
 
-  // 执行追踪（发版用）
+  // 执行追踪（发版用）——唯一真相源：执行记录（manualRuns + autoRuns），不认 cases[].execution
   function executionChecks(p) {
     var out = [], cases = p.cases || [];
     if (!cases.length) return [fail('check_execution.py', '没有用例')];
-    var ex = cases.filter(function (c) { return c.execution !== '未执行'; });
-    if (ex.length < cases.length) out.push(fail('check_execution.py', '执行率 ' + ex.length + '/' + cases.length + '（需100%）'));
-    else out.push(ok('check_execution.py', '执行率 100%'));
-    var pass = cases.filter(function (c) { return c.execution === '通过'; }).length;
-    var rate = Math.round(pass / cases.length * 100);
+    // 真实执行记录：排除演示标记的数据（一键通过灌水）
+    var real = (p.manualRuns || []).concat(p.autoRuns || []).filter(function (r) { return !r.demo; });
+    var coveredCodes = Array.from(new Set(real.map(function (r) { return r.caseCode; }).filter(Boolean)));
+    // 需要执行的用例：全部手工用例（可自动化用例的手工执行也在 manualRuns 中）
+    var uncovered = cases.filter(function (c) { return coveredCodes.indexOf(c.code) < 0; });
+    if (uncovered.length) out.push(fail('check_execution.py', '执行覆盖 ' + coveredCodes.length + '/' + cases.length + '（' + uncovered.length + ' 条用例无真实执行记录）'));
+    else out.push(ok('check_execution.py', '执行覆盖 ' + coveredCodes.length + '/' + cases.length + ' 100%'));
+    var done = real.filter(function (r) { return r.result !== '未执行'; });
+    if (done.length < real.length) out.push(fail('check_execution.py', '执行率 ' + done.length + '/' + real.length + '（需100%，演示数据已排除）'));
+    else out.push(ok('check_execution.py', '执行率 100%（' + real.length + ' 条真实记录）'));
+    var pass = real.filter(function (r) { return r.result === '通过'; }).length;
+    var rate = real.length ? Math.round(pass / real.length * 100) : 0;
     if (rate < 80) out.push(fail('check_execution.py', '通过率 ' + rate + '%（需≥80%）'));
     else out.push(ok('check_execution.py', '通过率 ' + rate + '%'));
-    var bad = cases.filter(function (c) { return c.execution === '失败' || c.execution === '阻塞'; });
-    var noDef = bad.filter(function (c) { return !c.defect; });
-    if (noDef.length) out.push(fail('check_execution.py', noDef.length + ' 条异常用例未关联缺陷'));
-    else if (bad.length) out.push(ok('check_execution.py', bad.length + ' 条异常用例均已关联缺陷'));
+    var bad = real.filter(function (r) { return r.result === '失败' || r.result === '阻塞'; });
+    var noDef = bad.filter(function (r) { return !r.defect; });
+    if (noDef.length) out.push(fail('check_execution.py', noDef.length + ' 条异常执行未关联缺陷'));
+    else if (bad.length) out.push(ok('check_execution.py', bad.length + ' 条异常执行均已关联缺陷'));
     return out;
   }
 
   // 手工执行：派发任务、回填结果、异常关联缺陷
   function manualExecChecks(p) {
-    var out = [], runs = p.manualRuns || [];
+    var out = [], allRuns = p.manualRuns || [];
+    var runs = allRuns.filter(function (r) { return !r.demo; }); // 演示数据不计入门禁
     if (!runs.length) {
       var cases = p.cases || [];
       if (!cases.length) out.push(fail('check_manual_exec.py', '还没有手工用例与执行任务，请先到【手工用例】生成用例'));
@@ -192,7 +258,8 @@
 
   // 自动化执行：回放任务、通过与断言、失败关联缺陷
   function autoExecChecks(p) {
-    var out = [], runs = p.autoRuns || [];
+    var out = [], allRuns = p.autoRuns || [];
+    var runs = allRuns.filter(function (r) { return !r.demo; }); // 演示数据不计入门禁
     if (!runs.length) {
       var autos = (p.cases || []).filter(function (c) { return c.automatable; });
       if (!autos.length) out.push(fail('check_autoexec.py', '没有可自动化用例，请先到【自动化用例】标记'));
@@ -218,7 +285,7 @@
 
   // 回归验证：已关闭缺陷须有回归、回归须完成且无失败
   function regressionChecks(p) {
-    var out = [], regs = p.regressions || [], defects = p.defects || [];
+    var out = [], regs = (p.regressions || []).filter(function (r) { return !r.demo; }), defects = p.defects || [];
     var closed = defects.filter(function (d) { return d.status === '关闭'; });
     if (!regs.length) {
       if (!closed.length) out.push(fail('check_regression.py', '还没有已关闭缺陷可回归，请先到【缺陷管理】修复并关闭缺陷'));
@@ -340,7 +407,7 @@
     var reqs = p.requirements || [], cases = p.cases || [];
     var covered = reqs.filter(function (r) { return cases.some(function (c) { return c.req === r.code; }); }).length;
     var coverage = reqs.length ? Math.round(covered / reqs.length * 45) : 0;
-    var pass = cases.filter(function (c) { return c.review === '通过'; }).length;
+    var pass = cases.filter(function (c) { return c.review === '通过' && isExecutable(c); }).length;
     var quality = cases.length ? Math.round(pass / cases.length * 30) : 0;
     var flows = S.FLOW_TYPES.filter(function (f) { return cases.some(function (c) { return c.flow === f; }); });
     var flow = flows.length * 5;
@@ -351,7 +418,7 @@
       total: total, grade: grade(total), rule: gradeRule(total),
       dims: [
         { name: '需求覆盖', score: coverage, max: 45, detail: covered + '/' + reqs.length + ' 条需求有用例' },
-        { name: '用例质量', score: quality, max: 30, detail: '评审通过 ' + pass + '/' + cases.length },
+        { name: '用例质量', score: quality, max: 30, detail: '评审通过且步骤可复现 ' + pass + '/' + cases.length },
         { name: '三种流程覆盖', score: flow, max: 15, detail: flows.join('、') || '未覆盖' },
         { name: '方法覆盖', score: method, max: 10, detail: methods.length + '/' + S.TEST_METHODS.length + ' 种方法' }
       ]
@@ -364,18 +431,20 @@
     var coverage = cases.length ? Math.round(autos.length / cases.length * 30) : 0;
     var rec = autos.filter(function (c) { return c.recorded; }).length;
     var record = autos.length ? Math.round(rec / autos.length * 25) : 0;
-    var pass = autos.filter(function (c) { return c.execution === '通过'; }).length;
-    var replay = autos.length ? Math.round(pass / autos.length * 30) : 0;
-    var asserted = autos.filter(function (c) { return c.expected && c.expected.trim(); }).length;
-    var assertion = autos.length ? Math.round(asserted / autos.length * 15) : 0;
+    // P1：回放通过口径改为 autoRuns[].result（唯一真相源），不再读 cases[].execution
+    var realRuns = (p.autoRuns || []).filter(function (r) { return !r.demo; });
+    var pass = realRuns.filter(function (r) { return r.result === '通过'; }).length;
+    var replay = autos.length ? Math.min(30, Math.round(pass / autos.length * 30)) : 0;
+    var asserted = realRuns.filter(function (r) { return r.assertion && r.assertion.trim(); }).length;
+    var assertion = autos.length ? Math.min(15, Math.round(asserted / autos.length * 15)) : 0;
     var total = coverage + record + replay + assertion;
     return {
       total: total, grade: grade(total), rule: gradeRule(total),
       dims: [
         { name: '可自动化覆盖', score: coverage, max: 30, detail: autos.length + '/' + cases.length + ' 条标记可自动化' },
         { name: '录制完成', score: record, max: 25, detail: rec + '/' + autos.length + ' 条已录制' },
-        { name: '回放通过', score: replay, max: 30, detail: pass + '/' + autos.length + ' 条通过' },
-        { name: '断言完整', score: assertion, max: 15, detail: asserted + '/' + autos.length + ' 条有预期结果' }
+        { name: '回放通过', score: replay, max: 30, detail: pass + '/' + autos.length + ' 条回放通过（取自真实执行记录）' },
+        { name: '断言完整', score: assertion, max: 15, detail: asserted + '/' + autos.length + ' 条有断言结果' }
       ]
     };
   }
@@ -541,7 +610,8 @@
   }
 
   global.Gates = {
-    SEC_CATS: SEC_CATS,
+    SEC_CATS: SEC_CATS, SEC_CASE_TEMPLATES: SEC_CASE_TEMPLATES,
+    isExecutable: isExecutable, p0SlaBreach: p0SlaBreach,
     checksForModule: checksForModule, releaseGate: releaseGate,
     manualScore: manualScore, automationScore: automationScore, apiScore: apiScore,
     logScore: logScore, diagnoseScore: diagnoseScore,

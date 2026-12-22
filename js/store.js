@@ -1,6 +1,6 @@
 /*
  * store.js —— 测试智能平台 · 本地数据层
- * 账号密码登录（本地演示级）+ 六大模块 + 需求源导入 + 项目包流转。
+ * 账号密码登录（本地演示级）+ 十二模块 + 需求源导入 + 项目包流转。
  * 注意：纯前端账号体系仅用于本机演示，不具备真实服务端安全性。
  */
 (function (global) {
@@ -20,7 +20,7 @@
       actions: [
         { key: 'generate', label: '生成用例', kind: 'primary', tip: '按需求清单派生手工用例（已有则不重复）' },
         { key: 'review', label: '一键评审通过', kind: 'normal', tip: '把所有未评审用例批量改为通过' },
-        { key: 'security', label: '登记安全类别', kind: 'normal', tip: '按测试类型要求覆盖安全场景' },
+        { key: 'security', label: '生成安全用例', kind: 'normal', tip: '按测试类型要求，生成带真实步骤/预期的安全用例（登记类别名不算）' },
         { key: 'gate', label: '检查门禁', kind: 'gate', tip: '需求覆盖 / 安全覆盖 / 评审完成' },
         { key: 'score', label: '查看评分卡', kind: 'normal', tip: '45/30/15/10 四维评分与 A/B/C/D 评级' }
       ] },
@@ -130,6 +130,10 @@
   // Bug定位
   var DIAGNOSE_STATUS = ['待定位', '定位中', '已定位', '已验证'];
   var DIAGNOSE_CAUSES = ['代码逻辑', '数据异常', '环境配置', '第三方依赖', '并发时序', '需求理解偏差', '其他'];
+  // 缺陷分级（P0-P4，对齐 QA 手册）
+  var DEFECT_SEVERITY = ['P0', 'P1', 'P2', 'P3', 'P4'];
+  // 缺陷状态
+  var DEFECT_STATUS = ['新建', '处理中', '待验证', '关闭', '已拒绝'];
   // 执行 / 回归
   var EXEC_RESULT = ['未执行', '通过', '失败', '阻塞'];
   var REGRESSION_SCOPE = ['冒烟回归', '全量回归', '定向回归', '缺陷复测'];
@@ -149,6 +153,44 @@
     return (h >>> 0).toString(16);
   }
 
+  // P0-1 数据迁移：把旧版 cases[].execution 收敛到执行记录（唯一真相源），迁移后删除该字段
+  function migrateExecution(p) {
+    (p.cases || []).forEach(function (c) {
+      if (c.execution === undefined) return;
+      var ex = c.execution;
+      var auto = c.automatable && c.recorded;
+      var runs = auto ? p.autoRuns : p.manualRuns;
+      var num = runs.length + 1;
+      var run = runs.find(function (r) { return r.caseCode === c.code; });
+      var existed = !!run;
+      if (!run) {
+        run = auto
+          ? { id: uid('arun'), code: 'AR_' + p.abbrev + '_' + p3(num), caseCode: c.code, caseTitle: c.title, result: '未执行', assertion: c.expected || '', defect: '', log: '', env: p.testType || 'web', time: '', migrated: true }
+          : { id: uid('mrun'), code: 'MR_' + p.abbrev + '_' + p3(num), caseCode: c.code, caseTitle: c.title, result: '未执行', executor: '', build: '', defect: '', note: '', time: '', migrated: true };
+        runs.push(run);
+      }
+      // 已有执行记录时以其为准（单一真相源），不用用例里的旧字段覆盖
+      if (!existed && ex && ex !== '未执行') {
+        run.result = ex;
+        run.demo = true; // 来自旧版用例字段迁移，标记为演示数据，不计入真实门禁
+        if (c.defect && !run.defect) run.defect = c.defect;
+        if (!run.time) run.time = p.updatedAt || now();
+      }
+      delete c.execution;
+    });
+  }
+
+  // P0-3 缺陷字段补全：旧缺陷补 createdAt 与复现信息，避免 SLA 判定误伤
+  function migrateDefects(p) {
+    (p.defects || []).forEach(function (d) {
+      if (!d.createdAt) d.createdAt = p.createdAt || now();
+      if (d.severity === 'P3' || d.severity === 'P4') d.severity = d.severity; // 已合法
+      ['env', 'precondition', 'steps', 'expected', 'actual'].forEach(function (k) {
+        if (d[k] === undefined) d[k] = '';
+      });
+    });
+  }
+
   function emptyState() {
     return {
       version: 6, users: [], projects: [], accounts: [], currentAccountId: null,
@@ -164,7 +206,7 @@
   }
 
   function normalize(s) {
-    s.version = 6;
+    s.version = 7;
     if (!Array.isArray(s.accounts)) s.accounts = [];
     if (!s.accounts.length && !Array.isArray(s.users)) seedAccount(s);
     if (!s.accounts.length && Array.isArray(s.users) && s.users.length) {
@@ -201,6 +243,9 @@
       MODULES.forEach(function (m) {
         if (!p.modules[m.id]) p.modules[m.id] = { status: 'pending', checks: [], detail: '', owner: null, updatedAt: '' };
       });
+      // 数据迁移：执行真相收敛 + 缺陷字段补全（幂等，重复加载安全）
+      migrateExecution(p);
+      migrateDefects(p);
     });
   }
 
@@ -392,7 +437,7 @@
       id: uid('tc'), code: 'TC_' + p.abbrev + '_' + p3(p.cases.length + 1),
       req: '', title: '', pre: '', steps: '', expected: '', priority: 'P1',
       flow: '基本流', method: '场景法', automatable: false, recorded: false,
-      review: '未评审', execution: '未执行', defect: ''
+      review: '未评审', defect: ''
     }, data);
     p.cases.push(c); save(); return c;
   }
@@ -409,7 +454,9 @@
     var p = currentProject(); if (!p) return null;
     var d = Object.assign({
       id: uid('def'), code: 'DEF_' + p.abbrev + '_' + p3(p.defects.length + 1),
-      title: '', severity: 'P2', status: '新建', owner: '', linkedCase: '', notes: ''
+      title: '', severity: 'P2', status: '新建', owner: '', linkedCase: '',
+      env: '', precondition: '', steps: '', expected: '', actual: '',
+      createdAt: now(), notes: ''
     }, data);
     p.defects.push(d); save(); return d;
   }
@@ -434,7 +481,7 @@
     var p = currentProject(); if (!p) return null;
     var r = Object.assign({
       id: uid('mrun'), code: 'MR_' + p.abbrev + '_' + p3(p.manualRuns.length + 1),
-      caseCode: '', caseTitle: '', result: '未执行', executor: '', build: '', defect: '', note: '', time: ''
+      caseCode: '', caseTitle: '', result: '未执行', executor: '', build: '', defect: '', note: '', time: '', demo: false
     }, data);
     p.manualRuns.push(r); save(); return r;
   }
@@ -442,7 +489,7 @@
     var p = currentProject(); if (!p) return null;
     var r = Object.assign({
       id: uid('arun'), code: 'AR_' + p.abbrev + '_' + p3(p.autoRuns.length + 1),
-      caseCode: '', caseTitle: '', result: '未执行', duration: '', defect: '', log: '', env: '', time: ''
+      caseCode: '', caseTitle: '', result: '未执行', duration: '', defect: '', log: '', env: '', time: '', demo: false
     }, data);
     p.autoRuns.push(r); save(); return r;
   }
@@ -450,14 +497,14 @@
     var p = currentProject(); if (!p) return null;
     var r = Object.assign({
       id: uid('reg'), code: 'REG_' + p.abbrev + '_' + p3(p.regressions.length + 1),
-      defect: '', title: '', scope: '缺陷复测', result: '未执行', build: '', executor: '', note: '', time: ''
+      defect: '', title: '', scope: '缺陷复测', result: '未执行', build: '', executor: '', note: '', time: '', demo: false
     }, data);
     p.regressions.push(r); save(); return r;
   }
 
   // ---- 导入导出 ----
   function exportBundle() {
-    return JSON.stringify({ app: 'test-intelligence-platform', version: 6, exportedAt: now(), state: state }, null, 2);
+    return JSON.stringify({ app: 'test-intelligence-platform', version: 7, exportedAt: now(), state: state }, null, 2);
   }
   function importBundle(json) {
     var obj = JSON.parse(json);
@@ -482,6 +529,7 @@
     LOG_LEVELS: LOG_LEVELS, LOG_CATEGORIES: LOG_CATEGORIES,
     DIAGNOSE_STATUS: DIAGNOSE_STATUS, DIAGNOSE_CAUSES: DIAGNOSE_CAUSES,
     EXEC_RESULT: EXEC_RESULT, REGRESSION_SCOPE: REGRESSION_SCOPE,
+    DEFECT_SEVERITY: DEFECT_SEVERITY, DEFECT_STATUS: DEFECT_STATUS,
     get state() { return state; },
     save: save, log: log, now: now, uid: uid, hash: hash,
     register: register, login: login, logout: logout, currentUser: currentUser, roleOf: roleOf, userName: userName,
