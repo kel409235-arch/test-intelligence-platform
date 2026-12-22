@@ -481,6 +481,7 @@
     p.cases.forEach(function (c) {
       html += '<div class="item"><div class="code">' + esc(c.code) + ' · ' + esc(c.req || '-') + '</div><div class="title">' + esc(c.title) + '</div>' +
         '<div class="meta"><span class="pill ' + (c.review === '通过' ? 'passed' : 'pending') + '">' + esc(c.review) + '</span>' +
+        '<span class="pill ' + (c.scene && c.scene !== '正常' ? 'blocked' : 'p2') + '">' + esc(c.scene || '正常') + '</span>' +
         '<span class="pill p2">' + esc(c.flow) + '</span><span>' + esc(c.method) + '</span>' +
         (c.automatable ? '<span class="pill active">可自动化</span>' : '') +
         '<span style="flex:1"></span><button class="mini-btn" data-edit="' + c.id + '">编辑</button>' +
@@ -502,6 +503,7 @@
       { k: 'expected', l: '预期结果', v: c ? c.expected : '', ta: true },
       { k: 'flow', l: '流程类型', v: c ? c.flow : '基本流', opts: S.FLOW_TYPES },
       { k: 'method', l: '测试方法', v: c ? c.method : '场景法', opts: S.TEST_METHODS },
+      { k: 'scene', l: '设计场景', v: c ? c.scene || '正常' : '正常', opts: S.CASE_SCENES },
       { k: 'priority', l: '优先级', v: c ? c.priority : 'P1', opts: S.DEFECT_SEVERITY },
       { k: 'review', l: '评审结论', v: c ? c.review : '未评审', opts: ['未评审', '通过', '需人工确认', '不合理'] },
       { k: 'category', l: '用例类别', v: c ? c.category : '正常', opts: ['正常', '异常', '安全'] },

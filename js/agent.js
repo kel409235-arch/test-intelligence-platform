@@ -102,21 +102,104 @@
   }
 
   // ---------------- 手工用例 ----------------
+  // 三类设计场景（异常输入 / 边界值 / 越权）的 AAA 模板：步骤与预期均可复现，非占位套话
+  var SCENE_TPL = {
+    '异常输入': {
+      flow: '异常流', method: '错误推测', category: '异常',
+      steps: function (n) {
+        return '【Act · 异常输入】\n' +
+          '1. 打开「' + n + '」入口，在关键输入字段依次填入：空值、超过字段上限 2 倍的长字符串、特殊字符 <script>alert(1)</script>、非法类型（数字字段填字母）\n' +
+          '2. 每种异常值分别提交，逐条记录校验提示与服务端响应状态码\n' +
+          '3. 提交后重新查询数据列表，确认有无脏数据写入\n' +
+          '4. 查看浏览器控制台与服务端日志有无异常堆栈';
+      },
+      expected: function (n) {
+        return '【Assert】\n' +
+          '1. 每类异常输入均被前端或服务端校验拦截，给出字段级明确提示\n' +
+          '2. 非法数据未落库、未污染已有数据；页面无崩溃、无 500 错误\n' +
+          '3. 「' + n + '」相关控制台与服务端日志无未捕获异常';
+      }
+    },
+    '边界值': {
+      flow: '备选流', method: '边界值分析', category: '异常',
+      steps: function (n) {
+        return '【Act · 边界值分析】\n' +
+          '1. 明确「' + n + '」关键字段的合法范围（长度/数值/数量上限）\n' +
+          '2. 依次输入：最小值、最大值、最小值-1、最大值+1、空集合、上限+1 条记录\n' +
+          '3. 逐一提交并记录接受/拒绝结果\n' +
+          '4. 对接受的边界值核对落库数据是否与输入一致';
+      },
+      expected: function (n) {
+        return '【Assert】\n' +
+          '1. 最小/最大值被正确接受，数据完整无截断\n' +
+          '2. 越界值（最小值-1、最大值+1、上限+1）被拒绝并提示允许范围\n' +
+          '3. 空集合与临界场景按业务规则处理，无数值溢出、无崩溃';
+      }
+    },
+    '越权': {
+      flow: '异常流', method: '错误推测', category: '异常',
+      steps: function (n) {
+        return '【Act · 越权校验】\n' +
+          '1. 用低权限账号 A 登录，记录「' + n + '」中仅账号 B 或管理员可见的资源 ID / 接口路径\n' +
+          '2. 账号 A 直接访问上述资源 ID 与接口，尝试水平越权（同角色不同用户）\n' +
+          '3. 抓包篡改请求中的用户 ID / 角色字段后重放，尝试垂直越权\n' +
+          '4. 观察返回结果与审计日志';
+      },
+      expected: function (n) {
+        return '【Assert】\n' +
+          '1. 越权请求返回 403/404 或统一无权限提示，不泄露他人数据\n' +
+          '2. 篡改用户 ID/角色无效，服务端执行二次鉴权\n' +
+          '3. 审计日志记录越权尝试，无水平/垂直越权成功';
+      }
+    }
+  };
+
+  function scenePre(r, scene) {
+    return '【Arrange】\n' +
+      '1. 测试环境已部署 ' + (r.code || '该功能') + ' 对应版本，「' + r.name + '」入口可正常访问\n' +
+      '2. 已用具备「' + r.name + '」权限的测试账号登录，会话有效\n' +
+      '3. 已准备合法基础数据 1 条用于对照，并备好低权限账号用于越权校验（场景：' + scene + '）';
+  }
+
+  // 为单条需求补齐指定场景用例；includeNormal=true 时连主流程用例一起补
+  function ensureScenes(p, r, includeNormal) {
+    var added = 0, n = String(r.name || '该功能').trim();
+    var scenes = includeNormal ? ['正常'].concat(S.SCENE_TYPES) : S.SCENE_TYPES.slice();
+    scenes.forEach(function (scene) {
+      if (p.cases.some(function (c) { return c.req === r.code && c.scene === scene; })) return;
+      if (scene === '正常') {
+        var aa = deriveAAA(r);
+        S.addCase({ req: r.code, title: '验证 ' + n, pre: aa.pre, steps: aa.steps, expected: aa.expected,
+          priority: r.priority, automatable: true, flow: '基本流', method: '场景法', scene: '正常' });
+      } else {
+        var tpl = SCENE_TPL[scene];
+        S.addCase({ req: r.code, title: scene + ' · ' + n, pre: scenePre(r, scene),
+          steps: tpl.steps(n), expected: tpl.expected(n), priority: r.priority,
+          flow: tpl.flow, method: tpl.method, category: tpl.category,
+          scene: scene, automatable: false, review: '未评审' });
+      }
+      added++;
+    });
+    return added;
+  }
+
   function generateCases(p) {
     if (!p.requirements.length) return { ok: false, kind: 'error', text: '还没有需求清单。请先完成【需求分析】门禁，通过后会自动派生需求清单。' };
     var added = 0;
-    p.requirements.forEach(function (r) {
-      if (!p.cases.some(function (c) { return c.req === r.code; })) {
-        var aa = deriveAAA(r);
-        S.addCase({ req: r.code, title: '验证 ' + r.name, pre: aa.pre,
-          steps: aa.steps, expected: aa.expected,
-          priority: r.priority, automatable: true, flow: '基本流', method: '场景法' });
-        added++;
-      }
-    });
-    S.log('派生手工用例 ' + added + ' 条', 'stage');
+    p.requirements.forEach(function (r) { added += ensureScenes(p, r, true); });
+    S.log('派生手工用例 ' + added + ' 条（含异常输入/边界值/越权场景）', 'stage');
     var r = gateText('manual', '手工用例');
-    r.text = '新增 ' + added + ' 条手工用例（累计 ' + p.cases.length + ' 条，重复需求不重复生成）。\n\n' + r.text;
+    r.text = '新增 ' + added + ' 条用例（主流程 + 异常输入 + 边界值 + 越权，累计 ' + p.cases.length + ' 条；按需求+场景去重）。\n\n' + r.text;
+    return r;
+  }
+
+  function genScenes(p) {
+    if (!p.requirements.length) return { ok: false, kind: 'error', text: '还没有需求清单。请先完成【需求分析】门禁。' };
+    var added = 0;
+    p.requirements.forEach(function (r) { added += ensureScenes(p, r, false); });
+    S.log('补场景用例 ' + added + ' 条', 'stage');
+    var r = gateText('manual', '手工用例');
+    r.text = '补齐 ' + added + ' 条场景用例（异常输入/边界值/越权，已有则不重复）。\n新用例需逐条评审后才能通过门禁。\n\n' + r.text;
     return r;
   }
 
@@ -452,6 +535,7 @@
       case 'requirement:gate':    ref = gateText('requirement', label); break;
 
       case 'manual:generate':     ref = generateCases(p); break;
+      case 'manual:scenes':       ref = genScenes(p); break;
       case 'manual:review':       ref = reviewAll(p); break;
       case 'manual:security':     ref = setSecurity(p, payload); break;
       case 'manual:gate':         ref = gateText('manual', label); break;
@@ -528,7 +612,7 @@
       '3. 每个模块的「检查门禁」由数据计算通过与否；多个模块有 100 分评分卡。',
       '',
       '• 需求分析：解析需求源 → 拆分模块 → 确认 P0 → 检查门禁（通过后派生需求清单）',
-      '• 手工用例：生成用例（AAA 可复现）→ 一键评审 → 生成真实安全用例 → 检查门禁 → 评分卡',
+      '• 手工用例：生成用例（每条需求含主流程+异常输入+边界值+越权四类 AAA 用例）→ 补场景用例 → 一键评审 → 生成真实安全用例 → 检查门禁 → 评分卡',
       '• 手工执行：生成执行任务 → 逐条回填真实结果（一键通过仅演示、不计门禁）→ 检查门禁 → 评分卡',
       '• 自动化用例：把用例标为可自动化 → 全部标记录制 → 检查门禁 → 评分卡',
       '• 自动化执行：生成回放任务 → 回填真实结果/断言（一键通过仅演示）→ 检查门禁 → 评分卡',

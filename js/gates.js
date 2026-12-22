@@ -32,6 +32,25 @@
     return s.length >= 6 && e.length >= 6;
   }
 
+  // 场景覆盖统计：每条需求是否都有异常输入/边界值/越权三类可执行用例
+  function sceneCoverage(p) {
+    var reqs = p.requirements || [], cases = p.cases || [];
+    var cov = { total: reqs.length, covered: {}, reqs: [] };
+    (S.SCENE_TYPES || []).forEach(function (s) { cov.covered[s] = 0; });
+    reqs.forEach(function (r) {
+      var row = { code: r.code, name: r.name, scenes: {} };
+      (S.SCENE_TYPES || []).forEach(function (s) {
+        var has = cases.some(function (c) {
+          return c.req === r.code && c.scene === s && isExecutable(c);
+        });
+        row.scenes[s] = has;
+        if (has) cov.covered[s]++;
+      });
+      cov.reqs.push(row);
+    });
+    return cov;
+  }
+
   // P0 缺陷 SLA：创建超过 24 小时仍未关闭即违约
   function p0SlaBreach(p) {
     var now = Date.now();
@@ -94,6 +113,15 @@
     var secCovered = Array.from(new Set(secCases.map(function (c) { return c.securityCat; })));
     if (secCovered.length >= need) out.push(ok('check_security.py', '真实安全用例覆盖 ' + secCovered.length + '/' + SEC_CATS.length + ' 类（' + tt.name + '需 ' + need + ' 类）'));
     else out.push(fail('check_security.py', '真实安全用例覆盖 ' + secCovered.length + '/' + need + '（' + tt.name + '至少 ' + need + ' 类可复现步骤/预期的安全用例；仅登记类别名不算）'));
+
+    // 场景覆盖：每条需求须有异常输入/边界值/越权三类可复现用例（按场景而非套话判定）
+    var cov = sceneCoverage(p);
+    if (!cov.total) out.push(fail('check_scenario.py', '还没有需求清单，无法校验场景覆盖'));
+    else (S.SCENE_TYPES || []).forEach(function (s) {
+      var miss = cov.reqs.filter(function (r) { return !r.scenes[s]; });
+      if (miss.length) out.push(fail('check_scenario.py', s + ' 覆盖 ' + (cov.total - miss.length) + '/' + cov.total + '（缺：' + miss.map(function (r) { return r.code; }).join('、') + '）'));
+      else out.push(ok('check_scenario.py', s + ' 覆盖 ' + cov.total + '/' + cov.total + ' 100%'));
+    });
 
     // P0-2：用例必须 AAA 可复现——禁止"进入功能页/按需求操作/结果与需求一致"套话
     var placeholder = cases.filter(function (c) { return !isExecutable(c); });
@@ -412,15 +440,23 @@
     var flows = S.FLOW_TYPES.filter(function (f) { return cases.some(function (c) { return c.flow === f; }); });
     var flow = flows.length * 5;
     var methods = Array.from(new Set(cases.map(function (c) { return c.method; }).filter(Boolean)));
-    var method = Math.min(10, Math.round(methods.length / S.TEST_METHODS.length * 10));
+    var methodScore = Math.min(6, Math.round(methods.length / S.TEST_METHODS.length * 6));
+    // 场景覆盖 4 分：异常输入/边界值/越权三类，按需求覆盖率计
+    var cov = sceneCoverage(p);
+    var sceneRate = cov.total ? (cov.covered['异常输入'] + cov.covered['边界值'] + cov.covered['越权']) / (cov.total * 3) : 0;
+    var sceneScore = Math.round(sceneRate * 4);
+    var method = methodScore + sceneScore;
     var total = coverage + quality + flow + method;
+    var sceneText = cov.total
+      ? S.SCENE_TYPES.map(function (s) { return s + ' ' + cov.covered[s] + '/' + cov.total; }).join('、')
+      : '无需求';
     return {
       total: total, grade: grade(total), rule: gradeRule(total),
       dims: [
         { name: '需求覆盖', score: coverage, max: 45, detail: covered + '/' + reqs.length + ' 条需求有用例' },
         { name: '用例质量', score: quality, max: 30, detail: '评审通过且步骤可复现 ' + pass + '/' + cases.length },
         { name: '三种流程覆盖', score: flow, max: 15, detail: flows.join('、') || '未覆盖' },
-        { name: '方法覆盖', score: method, max: 10, detail: methods.length + '/' + S.TEST_METHODS.length + ' 种方法' }
+        { name: '方法与场景覆盖', score: method, max: 10, detail: '方法 ' + methods.length + '/' + S.TEST_METHODS.length + ' 种 · ' + sceneText }
       ]
     };
   }
@@ -611,7 +647,7 @@
 
   global.Gates = {
     SEC_CATS: SEC_CATS, SEC_CASE_TEMPLATES: SEC_CASE_TEMPLATES,
-    isExecutable: isExecutable, p0SlaBreach: p0SlaBreach,
+    isExecutable: isExecutable, p0SlaBreach: p0SlaBreach, sceneCoverage: sceneCoverage,
     checksForModule: checksForModule, releaseGate: releaseGate,
     manualScore: manualScore, automationScore: automationScore, apiScore: apiScore,
     logScore: logScore, diagnoseScore: diagnoseScore,

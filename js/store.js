@@ -18,10 +18,11 @@
       ] },
     { id: 'manual', name: '手工用例', icon: '📝', color: '#0ea5e9', desc: '按需求派生用例、评审并生成评分卡（A/B/C/D）', gates: 'check_coverage.py / check_security.py / update_review.py', score: 'manual',
       actions: [
-        { key: 'generate', label: '生成用例', kind: 'primary', tip: '按需求清单派生手工用例（已有则不重复）' },
+        { key: 'generate', label: '生成用例', kind: 'primary', tip: '按需求清单派生手工用例（含异常输入/边界值/越权三类场景，已有则不重复）' },
+        { key: 'scenes', label: '补场景用例', kind: 'normal', tip: '为缺少异常输入/边界值/越权场景的需求补生成 AAA 用例' },
         { key: 'review', label: '一键评审通过', kind: 'normal', tip: '把所有未评审用例批量改为通过' },
         { key: 'security', label: '生成安全用例', kind: 'normal', tip: '按测试类型要求，生成带真实步骤/预期的安全用例（登记类别名不算）' },
-        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '需求覆盖 / 安全覆盖 / 评审完成' },
+        { key: 'gate', label: '检查门禁', kind: 'gate', tip: '需求覆盖 / 场景覆盖 / 安全覆盖 / 评审完成' },
         { key: 'score', label: '查看评分卡', kind: 'normal', tip: '45/30/15/10 四维评分与 A/B/C/D 评级' }
       ] },
     { id: 'manualexec', name: '手工执行', icon: '✅', color: '#10b981', desc: '派发手工用例执行任务、回填结果与缺陷关联', gates: 'check_manual_exec.py', score: 'manualexec',
@@ -119,10 +120,13 @@
     { key: 'coverage', name: '需求覆盖', max: 45 },
     { key: 'quality', name: '用例质量', max: 30 },
     { key: 'flow', name: '三种流程覆盖', max: 15 },
-    { key: 'method', name: '方法覆盖', max: 10 }
+    { key: 'method', name: '方法与场景覆盖', max: 10 }
   ];
   var FLOW_TYPES = ['基本流', '备选流', '异常流'];
   var TEST_METHODS = ['等价类划分', '边界值分析', '判定表', '因果图', '场景法', '正交试验', '错误推测'];
+  // 用例设计必须关注的三类场景：异常输入 / 边界值 / 越权（用户约定，门禁按需求逐条校验）
+  var SCENE_TYPES = ['异常输入', '边界值', '越权'];
+  var CASE_SCENES = ['正常'].concat(SCENE_TYPES);
 
   // 日志分析
   var LOG_LEVELS = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'FATAL'];
@@ -156,6 +160,8 @@
   // P0-1 数据迁移：把旧版 cases[].execution 收敛到执行记录（唯一真相源），迁移后删除该字段
   function migrateExecution(p) {
     (p.cases || []).forEach(function (c) {
+      // 场景字段兼容：旧用例无 scene 时按 flow 推断（异常流→异常输入），其余视为正常
+      if (!c.scene) c.scene = c.flow === '异常流' ? '异常输入' : '正常';
       if (c.execution === undefined) return;
       var ex = c.execution;
       var auto = c.automatable && c.recorded;
@@ -436,7 +442,7 @@
     var c = Object.assign({
       id: uid('tc'), code: 'TC_' + p.abbrev + '_' + p3(p.cases.length + 1),
       req: '', title: '', pre: '', steps: '', expected: '', priority: 'P1',
-      flow: '基本流', method: '场景法', automatable: false, recorded: false,
+      flow: '基本流', method: '场景法', scene: '正常', automatable: false, recorded: false,
       review: '未评审', defect: ''
     }, data);
     p.cases.push(c); save(); return c;
@@ -526,6 +532,7 @@
   global.Store = {
     MODULES: MODULES, ROLES: ROLES, TEST_TYPES: TEST_TYPES, SOURCE_TYPES: SOURCE_TYPES,
     MANUAL_DIMENSIONS: MANUAL_DIMENSIONS, FLOW_TYPES: FLOW_TYPES, TEST_METHODS: TEST_METHODS,
+    SCENE_TYPES: SCENE_TYPES, CASE_SCENES: CASE_SCENES,
     LOG_LEVELS: LOG_LEVELS, LOG_CATEGORIES: LOG_CATEGORIES,
     DIAGNOSE_STATUS: DIAGNOSE_STATUS, DIAGNOSE_CAUSES: DIAGNOSE_CAUSES,
     EXEC_RESULT: EXEC_RESULT, REGRESSION_SCOPE: REGRESSION_SCOPE,

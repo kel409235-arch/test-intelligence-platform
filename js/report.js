@@ -85,12 +85,20 @@
       return (p.cases || []).some(function (c) { return c.req === r.code; });
     }).length;
     var ms = G.manualScore(p);
-    sections.push({ title: '二、需求与用例质量', lines: [
+    var cov = G.sceneCoverage ? G.sceneCoverage(p) : null;
+    var qualityLines = [
       '需求覆盖：' + covered + '/' + st.requirements + ' 条（' + rate(covered, st.requirements) + '%）',
-      '手工用例评审：' + st.reviewed + '/' + st.cases + ' 条通过（' + st.reviewRate + '%）',
-      '手工用例评分卡：' + ms.total + '/100（' + ms.grade + '级）—— ' + G.summarizeDim(ms),
-      ms.rule
-    ] });
+      '手工用例评审：' + st.reviewed + '/' + st.cases + ' 条通过（' + st.reviewRate + '%）'
+    ];
+    if (cov && cov.total) {
+      qualityLines.push('设计场景覆盖（异常输入/边界值/越权，须可复现）：');
+      S.SCENE_TYPES.forEach(function (s) {
+        qualityLines.push('  · ' + s + '：' + cov.covered[s] + '/' + cov.total + ' 条需求（' + rate(cov.covered[s], cov.total) + '%）');
+      });
+    }
+    qualityLines.push('手工用例评分卡：' + ms.total + '/100（' + ms.grade + '级）—— ' + G.summarizeDim(ms));
+    qualityLines.push(ms.rule);
+    sections.push({ title: '二、需求与用例质量', lines: qualityLines });
 
     // 三、测试执行结果
     var execLines = [];
@@ -155,6 +163,11 @@
     // 八、风险与改进建议
     var risks = [];
     if (st.p0open) risks.push('存在 ' + st.p0open + ' 个未关闭 P0 缺陷，必须修复并关闭后才能发版');
+    if (cov && cov.total) {
+      S.SCENE_TYPES.forEach(function (s) {
+        if (cov.covered[s] < cov.total) risks.push('设计场景「' + s + '」仅覆盖 ' + cov.covered[s] + '/' + cov.total + ' 条需求，请补场景用例并评审');
+      });
+    }
     if (st.cases && st.reviewRate < 100) risks.push('手工用例评审通过率 ' + st.reviewRate + '%，建议补齐评审');
     if (st.autos && st.recordRate < 100) risks.push('可自动化用例录制率 ' + st.recordRate + '%');
     if (st.manualRuns && st.mRate < 80) risks.push('手工执行通过率 ' + st.mRate + '%（低于 80% 门槛）');
